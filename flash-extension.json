@@ -1,0 +1,460 @@
+{
+  "name": "bot",
+  "description": "Flash Bot: Flash in a little desk robot (M5Stack StackChan). It wakes to your wake word, looks at you, and looks up to show you what Flash is doing. Try it in the simulator before the robot arrives.",
+  "version": "0.1.0",
+  "network": true,
+  "ui": {
+    "web": "extension",
+    "panels": [
+      {
+        "id": "bot",
+        "label": "Flash Bot",
+        "icon": "spark",
+        "file": "bot.html",
+        "close": false
+      },
+      {
+        "id": "sim",
+        "label": "Simulators",
+        "icon": "play",
+        "file": "sim.html",
+        "sidebar": false
+      }
+    ]
+  },
+  "settings": [
+    {
+      "id": "eyes",
+      "label": "Eye colour",
+      "type": "text",
+      "default": "f5f4ef",
+      "help": "The colour of its two dot eyes, as a hex code (3fa9ff is sky blue). Or pick one under Flash Bot in the sidebar."
+    },
+    {
+      "id": "sleep",
+      "label": "Falls asleep after",
+      "type": "select",
+      "options": [
+        "1 minute",
+        "2 minutes",
+        "5 minutes",
+        "10 minutes",
+        "30 minutes",
+        "1 hour",
+        "Never"
+      ],
+      "default": "5 minutes",
+      "help": "How long with nothing from you (no wake word, no pat) before it falls asleep."
+    },
+    {
+      "id": "screen_off",
+      "label": "Screen goes black",
+      "type": "select",
+      "options": [
+        "Never",
+        "When it falls asleep",
+        "1 minute after it falls asleep",
+        "5 minutes after it falls asleep",
+        "30 minutes after it falls asleep"
+      ],
+      "default": "Never",
+      "help": "Asleep, its screen goes black (and wakes with it). A pat, its wake word, or Flash showing it something lights it again."
+    },
+    {
+      "id": "asleep",
+      "label": "Keep it asleep",
+      "type": "switch",
+      "default": false,
+      "help": "Asleep now, and nothing wakes it (not its wake word, not a pat) until you turn this off."
+    },
+    {
+      "id": "wake_by",
+      "label": "Wake it by",
+      "type": "select",
+      "options": [
+        "Its wake word",
+        "A tap on its screen",
+        "Either"
+      ],
+      "default": "Its wake word",
+      "help": "How you start talking to it. A tap on its screen wakes it and it listens, as it does for its name. Tap only, it stops listening for its wake word."
+    },
+    {
+      "id": "voice_out",
+      "label": "Voice mode speaks through the robot",
+      "type": "switch",
+      "default": false,
+      "help": "Flash's voice in voice mode comes out of the robot instead of this computer."
+    },
+    {
+      "id": "greet_aloud",
+      "label": "Say hello aloud",
+      "type": "switch",
+      "default": false,
+      "help": "When someone it knows comes into view after a while away, it says \"Hi\" and their name out loud, as well as on its screen. The first time it sees its owner of a morning, it gives a short spoken briefing instead: what's on today and what's waiting."
+    },
+    {
+      "id": "prefs",
+      "label": "Flash Bot page preferences",
+      "type": "text",
+      "hidden": true,
+      "max": 19000,
+      "default": "",
+      "help": "Set on the Flash Bot page: Face ID hidden from its menu, Flash using the robot only when asked through a robot or voice mode, and the settings each robot keeps of its own."
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "type": "number",
+      "default": 80,
+      "min": 0,
+      "max": 100,
+      "help": "How loud its speaker is, 0 to 100."
+    },
+    {
+      "id": "lights",
+      "label": "Lights",
+      "type": "number",
+      "default": 40,
+      "min": 0,
+      "max": 100,
+      "help": "How bright its 12 lights are, 0 (off) to 100. They follow its mood: listening, thinking, a notification's colour."
+    },
+    {
+      "id": "deep_sleep",
+      "label": "Deep sleep",
+      "type": "text",
+      "hidden": true,
+      "default": "",
+      "help": "When it sleeps deeply (set on the Flash Bot page): after its screen goes black, and nightly."
+    },
+    {
+      "id": "lights_off",
+      "label": "Light reactions turned off",
+      "type": "text",
+      "hidden": true,
+      "default": "",
+      "help": "Which of its lights' reactions are off, comma separated. Set on the Flash Bot page."
+    },
+    {
+      "id": "cards",
+      "label": "NFC cards",
+      "type": "text",
+      "max": 19000,
+      "hidden": true,
+      "default": "{}",
+      "help": "What each NFC card does when held to its head. Set on the Flash Bot page."
+    },
+    {
+      "id": "ir_codes",
+      "label": "Remote buttons",
+      "type": "text",
+      "max": 19000,
+      "hidden": true,
+      "default": "{}",
+      "help": "The remote control buttons it has learned. Set on the Flash Bot page."
+    },
+    {
+      "id": "voice_in",
+      "label": "Voice mode listens through the robot",
+      "type": "switch",
+      "default": false,
+      "help": "Voice mode in a chat hands the conversation to the robot: it hears you with its own microphone, sends what you say to that chat, and says the replies."
+    },
+    {
+      "id": "head_yaw",
+      "label": "Head: straight ahead",
+      "type": "number",
+      "default": 512,
+      "min": 0,
+      "max": 1023,
+      "help": "Its turning servo's position looking straight ahead (0 to 1023). Set it with Calibrate its head on the Flash Bot page."
+    },
+    {
+      "id": "head_level",
+      "label": "Head: level",
+      "type": "number",
+      "default": 512,
+      "min": 0,
+      "max": 1023,
+      "help": "Its tilting servo's position looking level (0 to 1023)."
+    },
+    {
+      "id": "head_up",
+      "label": "Head: as far up as it goes",
+      "type": "number",
+      "default": 580,
+      "min": 0,
+      "max": 1023,
+      "help": "Its tilting servo's position tilted as far up as it goes (0 to 1023)."
+    },
+    {
+      "id": "home_yaw",
+      "label": "Where you usually are: turn",
+      "type": "number",
+      "default": 0,
+      "min": -140,
+      "max": 140,
+      "help": "Degrees left (minus) or right of straight ahead. It looks there first. Set it with I'm usually here on the Flash Bot page; it also learns it."
+    },
+    {
+      "id": "home_pitch",
+      "label": "Where you usually are: tilt",
+      "type": "number",
+      "default": 8,
+      "min": -10,
+      "max": 60,
+      "help": "Degrees up from level."
+    },
+    {
+      "id": "home_learn",
+      "label": "Learn where you usually are",
+      "type": "switch",
+      "default": true,
+      "help": "From where it finds your face, over time. Off, it keeps the spot you set. (Only while Follow my face is on: that's when it sees where you are.)"
+    },
+    {
+      "id": "follow",
+      "label": "Follow my face",
+      "type": "switch",
+      "default": false,
+      "help": "Its head follows you around and it looks for you when you're gone. Off, it rests where you usually are and turns there when you wake it by name."
+    },
+    {
+      "id": "find_faces",
+      "label": "Find faces on this computer",
+      "type": "switch",
+      "default": true,
+      "help": "Its camera's pictures go to this computer, where a far better face finder (YuNet) than its own chip can run finds you. Looked at in memory and never kept. Off, it uses its own."
+    },
+    {
+      "id": "night_camera",
+      "label": "Night camera",
+      "type": "select",
+      "options": [
+        "Off",
+        "On",
+        "Auto"
+      ],
+      "default": "Off",
+      "help": "Its camera turned up for the dark: a brighter, grainier, slower picture. Auto turns it on by itself once its pictures have been dark for a while, and off once light again. This computer's face finder looks at every picture both as it comes and brightened, either way. Flash can switch it too."
+    }
+  ],
+  "speaker": {
+    "setting": "voice_out",
+    "label": "Flash Bot",
+    "microphone": "voice_in"
+  },
+  "tools": [
+    {
+      "name": "robot",
+      "description": "Flash Bot, the user's desk robot: look somewhere (turn and tilt its head, then see what is there), see what its camera sees now, make a face (happy, sad, angry, love, wink, confused, excited, surprised, sleepy) or a gesture (nod, shake), show art on its face (pixel art you draw, or a picture file), set a timer or an alarm on it, switch its night camera (for a dark room), announce something aloud on every robot in the house, be the computer's webcam, or know who is who: remember someone's face by name (and who its owner is), forget it, or ask who it knows and who is in front of it (it counts down on its face and rings until patted, even with Flash closed). Use faces to react as you talk with the user. To look around a room, look a few places in turn; it can turn most of the way round, to see behind it. Its camera sees what is in front of its face; it is small (320 x 240). Its screen is 320 x 240: pixel art is drawn as big as fits, in whole pixels, so 32 x 24 or 16 x 12 fill it crisply.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "robot": {
+            "type": "string",
+            "description": "Which robot, by its name, when the user has more than one. Leave it out for the one they asked through, or the one on their desk."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "look",
+              "see",
+              "emote",
+              "show",
+              "clear_face",
+              "home",
+              "timer",
+              "alarm",
+              "focus",
+              "cancel_timers",
+              "night_camera",
+              "remember_face",
+              "forget_face",
+              "set_owner",
+              "who",
+              "update_firmware",
+              "deep_sleep",
+              "lights",
+              "remote",
+              "cards",
+              "card_script",
+              "make_emote",
+              "forget_emote",
+              "emotes",
+              "announce",
+              "webcam"
+            ],
+            "description": "look: point its head (x, y) and, unless see is false, see what is there. see: a picture from its camera now. emote: a face or gesture. show: art on its face in place of its own (pixels with a palette, or image). clear_face: its own face back. timer: count down minutes and/or seconds. alarm: ring at a time of day. focus: a focus session of minutes (default 25; break: minutes of break after it, default 5; minutes 0 ends one): its lights run down as a bar and it holds back news (not your questions) until it ends, then a break; use when the user wants to concentrate. cancel_timers: every timer and alarm off. home: done with it: art off its face, its head back where the user usually is. night_camera: its camera turned up for the dark (mode on), back to normal (off), or by itself (auto). remember_face: learn the face of name (only they in front of it: they look at it, then turn their head slowly in a circle following the arrow on its screen, under a minute). Never its owner: the owner's face is set, added to and forgotten only by the user on the Flash Bot page, and remember_face, forget_face and set_owner refuse it. forget_face: delete name's face (not the owner's). who: who it knows, and who it is looking at right now: each face in view, recognized by name (its owner marked) or as someone it doesn't know, where (its left, straight ahead, its right) and how near. see and look add the same to their picture, so use them to know who you are talking to. lights: its 12 lights, colour (#rrggbb, or rainbow) and mode (solid, breathe, spin, flash, rainbow, off), for seconds (0: until changed; off gives them back to its mood). remote: press a remote control button it learned (name), e.g. to turn the TV off; with no name, the buttons it knows. cards: the NFC cards it knows and what each does. deep_sleep: screen, lights, servos and chip off until its screen is touched (it can't hear anything then; only when asked). update_firmware: build its firmware on this computer and send it to the robot over Wi-Fi (a few minutes; it shows how far on its screen and the Flash Bot page, then restarts). card_script: give an NFC card (card: its name) a script of your own to run on this computer when it's held to the robot: script is the file name in ~/.flash/bot-scripts (e.g. lights-off.py; .py, .sh, .js, .ps1, or anything executable), code its contents (written there; leave it out to use one already there). It runs with FLASH_CARD_NAME, FLASH_CARD_UID and FLASH_ROBOT set, for up to two minutes, and its last printed line shows on the robot's screen. make_emote: design an emote of its own and save it (emote: its name; caption: what it's for; steps: up to 12 steps, 30 s in all, each {seconds, eyes, mouth, yaw, pitch, gaze_x, gaze_y, wobble, bob, hz, lights, light_mode, light_speed, beep}: eyes one of open, wide, sleepy, closed, blink, happy, sad, angry, heart, wink, squint, dizzy; mouth one of smile, talk, listen, o, yawn, grin, hmm, sleep, frown; yaw and pitch move the head that many degrees from where it is (yaw -60..60, pitch -20..30), easing there; wobble shakes it side to side by degrees and bob nods it, hz times a second; lights #rrggbb, rainbow or off with light_mode solid, breathe, spin, flash or rainbow; beep true for a beep as the step starts). Then emote with its name plays it. emotes: the faces it has and the ones made. forget_emote: delete one made. announce: say text aloud on every robot in the house at once, after a chime (the user's intercom: \"tell everyone dinner's ready\"); with robot, on that one only. webcam: its camera as this computer's webcam, for video calls and OBS (on false turns it off)."
+          },
+          "x": {
+            "type": "number",
+            "description": "look: where to turn, -1 (all the way round to its left) to 1 (all the way round to its right), 0 straight ahead. It turns most of the way round: 1 is about 140 degrees, behind it; 0.3 is about 40 degrees."
+          },
+          "y": {
+            "type": "number",
+            "description": "look: -1 (down) to 1 (as far up as it goes); 0 level."
+          },
+          "see": {
+            "type": "boolean",
+            "description": "look: also see what is there (default true)."
+          },
+          "emote": {
+            "type": "string",
+            "description": "emote: one of its own faces (happy, surprised, sleepy, nod, shake, sad, angry, love, wink, confused, excited, dizzy) or one made with make_emote. make_emote and forget_emote: the emote's name."
+          },
+          "minutes": {
+            "type": "number",
+            "description": "timer: minutes. focus: how long to focus (0 ends it)."
+          },
+          "seconds": {
+            "type": "number",
+            "description": "lights: how long (0 or none: until changed). timer: seconds (with or without minutes). emote: how long to hold the face (up to 30). show: how long the art stays (default 15, up to 600)."
+          },
+          "time": {
+            "type": "string",
+            "description": "alarm: a time of day on the user's clock, such as 7:30, 19:30 or 7:30 pm; tomorrow once it has passed today."
+          },
+          "label": {
+            "type": "string",
+            "description": "timer or alarm: what it is for, shown on its face when it rings (\"Pasta\", \"Stand-up\")."
+          },
+          "pixels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "show: pixel art, one string per row, one character per pixel, up to 64 wide and 48 tall. Each character is a colour from palette; \".\" and spaces are the background."
+          },
+          "palette": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "show: each character in pixels and its colour, like {\"r\": \"#e5484d\", \"y\": \"#f2b64c\"}."
+          },
+          "image": {
+            "type": "string",
+            "description": "show: a picture file on this computer (one you made or found) to put on its face, fitted to its screen."
+          },
+          "caption": {
+            "type": "string",
+            "description": "show: a few words under the art (up to 40 characters)."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "auto",
+              "solid",
+              "breathe",
+              "spin",
+              "flash",
+              "rainbow"
+            ],
+            "description": "lights: solid, breathe, spin, flash, rainbow or off. night_camera: on (turned up for a dark room: brighter, grainier, slower), off (normal), or auto (on by itself while its pictures stay dark)."
+          },
+          "name": {
+            "type": "string",
+            "description": "remember_face, forget_face, set_owner: the person's name. remote: the button to press, as it was learned (\"TV power\")."
+          },
+          "owner": {
+            "type": "boolean",
+            "description": "Not used: its owner is set only on the Flash Bot page."
+          },
+          "colour": {
+            "type": "string",
+            "description": "lights: a colour, #rrggbb, or rainbow."
+          },
+          "speed": {
+            "type": "number",
+            "description": "lights: how fast breathe, spin, flash and rainbow move: 1 as usual, 0.25 to 4 (2 is twice as fast)."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "remember_face: a deeper pass for surer recognition (about a minute: two circles of the head, then leaning in and back), added to the looks it already has of them."
+          },
+          "card": {
+            "type": "string",
+            "description": "card_script: the NFC card's name (as in cards) or id."
+          },
+          "script": {
+            "type": "string",
+            "description": "card_script: the script's file name in ~/.flash/bot-scripts, like lamp-on.py."
+          },
+          "code": {
+            "type": "string",
+            "description": "card_script: the script itself, written to ~/.flash/bot-scripts/<script>."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "make_emote: the steps, in order, as described under action."
+          },
+          "break": {
+            "type": "number",
+            "description": "focus: minutes of break after it (default 5, up to 60)."
+          },
+          "text": {
+            "type": "string",
+            "description": "announce: what to say aloud."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "webcam: on (true, the default) or off (false)."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "run": [
+        "python",
+        "./tools/robot.py"
+      ],
+      "timeout": 30
+    }
+  ],
+  "prompt": "prompt.md",
+  "services": [
+    {
+      "name": "eyes",
+      "run": [
+        "python",
+        "./tools/eyes.py"
+      ]
+    },
+    {
+      "name": "installer",
+      "run": [
+        "python",
+        "./tools/installer.py"
+      ]
+    },
+    {
+      "name": "scripts",
+      "run": [
+        "python",
+        "./tools/scripts.py"
+      ]
+    }
+  ],
+  "device": {
+    "label": "Flash Bot",
+    "icon": "spark",
+    "matches": [
+      "FlashBot",
+      "robot"
+    ],
+    "connect": [
+      "Put Flash Bot on the robot over USB-C: scripts/bot.sh flash.",
+      "On first start it makes a Wi-Fi called Flash Bot: join it from your phone.",
+      "On the setup page, pick your Wi-Fi and type Flash's address and the code shown here."
+    ],
+    "app": "https://github.com/Natuworkguy/flash-bot#readme"
+  }
+}

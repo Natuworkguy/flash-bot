@@ -1,0 +1,1623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash Bot</title>
+<style>
+  :root {
+    --bg: #262624; --surface: #30302e; --border: rgba(222, 220, 209, 0.13);
+    --text: #f5f4ef; --text-2: #c3c0b6; --text-3: #8f8c84;
+    --accent: #d97757; --accent-text: #fff; --add: #62c073; --hover: rgba(255, 255, 255, 0.055);
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 var(--sans); }
+  main { max-width: 620px; margin: 0 auto; padding: 36px 20px 60px; }
+  h1 { font: 400 30px/1.2 var(--serif); margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font: 600 12px/1 var(--sans); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin: 34px 0 12px; }
+  p { margin: 0; color: var(--text-2); }
+  .lede { margin-bottom: 22px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+  button { font: inherit; font-size: 13px; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--text-3); }
+  button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+  button.primary { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+
+  /* The robot: a rounded head on a little base, turned by its servos. */
+  .stage { display: grid; place-items: center; padding: 28px 0 8px; perspective: 900px; }
+  .bot { position: relative; width: 300px; display: grid; justify-items: center; }
+  .head { width: 300px; height: 236px; border-radius: 34px; background: #e9e4da; padding: 14px; box-shadow: 0 14px 30px rgba(0,0,0,.35), inset 0 -6px 0 rgba(0,0,0,.08);
+          transform-style: preserve-3d; transition: transform 0.18s linear; position: relative; z-index: 1; }
+  .head canvas { width: 272px; height: 204px; border-radius: 18px; display: block; background: #141413; }
+  .base { width: 210px; height: 58px; margin-top: -10px; border-radius: 0 0 40px 40px; background: #dcd6ca; box-shadow: 0 10px 22px rgba(0,0,0,.3); }
+  .state { margin-top: 12px; font-size: 12px; color: var(--text-3); text-align: center; min-height: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+  .note { font-size: 12px; color: var(--text-3); margin-top: 10px; text-align: center; }
+  video { display: none; }
+
+  .chip-colour { width: 32px; height: 32px; padding: 3px; flex: none; border: 1px solid var(--border); border-radius: 50%; background: none; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  .chip-colour::-webkit-color-swatch-wrapper { padding: 0; }
+  .chip-colour::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  .chip-colour::-moz-color-swatch { border: 0; border-radius: 50%; }
+  #light-speed-row { margin: 12px 0 0; }
+  #light-speed-row.off { opacity: .45; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .swatch { width: 34px; height: 34px; border-radius: 50%; padding: 0; border: 2px solid var(--border); background: var(--c); position: relative; }
+  .swatch[aria-pressed="true"] { background: var(--c); border-color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 40%, transparent); }
+  .swatches input[type=color] { width: 34px; height: 34px; border: 2px dashed var(--border); border-radius: 50%; padding: 3px; background: none; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  .swatches input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  .swatches input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  .swatches input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
+  .now-line { display: flex; align-items: center; gap: 9px; font-size: 15px; }
+  .now .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); flex: none; }
+  .now .dot.on { background: var(--add); }
+  .now .dot.sleep { background: #8a8fd6; }
+  .robot-opts { display: flex; flex-wrap: wrap; gap: 6px 14px; flex-basis: 100%; padding-left: 22px; }
+  .robot-opts .keep { margin: 0; }
+  /* A time of day, picked from a little panel of hours and minutes (not the browser's own picker). */
+  .tpick { position: relative; display: inline-block; }
+  .tpick > button { min-width: 74px; font-variant-numeric: tabular-nums; }
+  .tpick > button.unset { color: var(--text-3); }
+  .tpick .pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 248px; padding: 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 12px 30px rgba(0,0,0,.35); }
+  .tpick .pop[hidden] { display: none; }
+  .tpick .pop .lab { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin: 2px 2px 6px; }
+  .tpick .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 10px; }
+  .tpick .grid.min { grid-template-columns: repeat(4, 1fr); }
+  .tpick .grid button { padding: 5px 0; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+  .tpick .grid button.on { background: var(--accent); border-color: transparent; color: var(--accent-text, #fff); }
+  .tpick .foot { display: flex; justify-content: space-between; }
+  .reactions { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; }
+  .reactions .keep { margin: 0; }
+  .keep { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); margin-left: 6px; }
+  .control { display: grid; grid-template-columns: 180px 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 520px) { .control { grid-template-columns: 1fr; } }
+  .pad { position: relative; width: 180px; height: 120px; border-radius: 12px; background: var(--hover); border: 1px solid var(--border); touch-action: none; cursor: crosshair; }
+  .pad:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .pad-cross { position: absolute; inset: 0; background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat, linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+  .pad-dot { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--accent); left: 50%; top: 50%; transition: left .08s, top .08s; }
+  .say-row { display: flex; gap: 8px; }
+  .say-row input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+  .cal-row { display: grid; grid-template-columns: 48px 1fr 44px; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; color: var(--text-2); }
+  .cal-row input { width: 100%; accent-color: var(--accent); }
+  .cal-row output { font: 12px var(--mono); color: var(--text-3); text-align: right; }
+  .live-views { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .live-views[hidden] { display: none; }
+  .live-views figure { margin: 0; }
+  .live-views figcaption { font-size: 12px; color: var(--text-3); margin-top: 6px; }
+  .live-frame { border-radius: 12px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; position: relative; }
+  .tags { position: absolute; inset: 0; pointer-events: none; }
+  .tag { position: absolute; transform: translateY(-100%); padding: 2px 7px; border-radius: 6px 6px 6px 0; font-size: 12px;
+    font-weight: 600; line-height: 1.4; background: #d97757; color: #fff; white-space: nowrap; max-width: 60%; overflow: hidden;
+    text-overflow: ellipsis; transition: left .1s linear, top .1s linear; }
+  .tag.below { transform: none; border-radius: 0 6px 6px 6px; }
+  .vol-row { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; flex-basis: 100%; }
+  .vol-row input { flex: 1; max-width: 260px; accent-color: var(--accent); }
+  .rec { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; padding: 8px 0; }
+  .rec + .rec { border-top: 1px solid var(--border); }
+  .rec input, .rec select { min-width: 0; width: 100%; }
+  .rec select { padding-right: 28px; text-overflow: ellipsis; }
+  .rec .light-val { display: flex; gap: 6px; align-items: center; }
+  .rec .light-val input[type="color"] { flex: none; width: 34px; height: 30px; padding: 2px; border-radius: 8px; cursor: pointer; opacity: 0.55;
+    -webkit-appearance: none; appearance: none; background: none; border: 1px solid var(--border); }
+  .rec .light-val input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+  .rec .light-val input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 6px; }
+  .rec .light-val input[type="color"]::-moz-color-swatch { border: 0; border-radius: 6px; }
+  .rec .light-val input[type="color"].on { opacity: 1; box-shadow: 0 0 0 2px var(--accent); }
+  .rec .light-val button { flex: 1; min-width: 0; padding: 0 8px; }
+  .rec .uid { grid-column: 1 / -1; font: 11px var(--mono); color: var(--text-3); margin-top: -4px; }
+  .rec.lit { animation: lit 1.6s ease-out; }
+  @keyframes lit { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } to { background: transparent; } }
+  .remote-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 14px; }
+  .remote-row + .remote-row { border-top: 1px solid var(--border); }
+  .remote-row .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .remote-row .meta { font-size: 12px; color: var(--text-3); }
+  @media (max-width: 520px) { .rec { grid-template-columns: 1fr 1fr; } .rec .val { grid-column: 1 / -1; } }
+  .vol-row output { min-width: 3ch; font-variant-numeric: tabular-nums; color: var(--text-2); }
+  .live-frame img, .live-frame canvas { width: 100%; height: 100%; object-fit: cover; display: block; image-rendering: auto; }
+  @media (max-width: 520px) { .live-views { grid-template-columns: 1fr; } }
+  .privacy { text-align: left; margin: 10px 0 0; }
+  .robot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0; }
+  #face-setup-row[hidden] { display: none; }
+  .enrol { display: grid; justify-items: center; gap: 8px; margin: 4px 0 14px; }
+  .enrol[hidden] { display: none; }
+  .enrol svg { width: 190px; height: 190px; overflow: visible; }
+  .enrol .seg { stroke: var(--hover); stroke-width: 12; stroke-linecap: round; fill: none; transition: stroke .25s; }
+  .enrol .seg.done { stroke: var(--accent); }
+  .enrol .seg.next { stroke: color-mix(in srgb, var(--accent) 45%, var(--hover)); }
+  .enrol-face { fill: none; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 3 5; transition: r .3s; }
+  #enrol-arrow path { fill: none; stroke: var(--text); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+  #enrol-arrow { transition: transform .2s, opacity .2s; }
+  #enrol-dot { fill: var(--accent); transition: cx .12s linear, cy .12s linear; }
+  .enrol-hint { font-size: 14px; color: var(--text); text-align: center; min-height: 20px; }
+  dialog.ask { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px 22px 16px; width: min(360px, calc(100vw - 32px)); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
+  dialog.ask::backdrop { background: rgba(0, 0, 0, .5); }
+  dialog.ask h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+  dialog.ask p { margin: 0 0 18px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+  dialog.ask .acts { display: flex; justify-content: flex-end; gap: 8px; }
+  button.danger { background: #c4453f; border-color: transparent; color: #fff; }
+  .fw-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; margin-top: 12px; }
+  .fw-bar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  .fw-bar.busy div { width: 30%; animation: fw-slide 1.4s ease-in-out infinite; }
+  @keyframes fw-slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+  .fw-log { font: 11px/1.5 var(--mono); color: var(--text-3); background: var(--hover); border-radius: 8px; padding: 8px 10px;
+    margin: 10px 0 0; max-height: 140px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .person { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
+  .person + .person { border-top: 1px solid var(--border); }
+  .person .who { flex: 1; min-width: 0; }
+  .person .meta { font-size: 12px; color: var(--text-3); }
+  .badge { font-size: 11px; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
+  .robot + .robot { border-top: 1px solid var(--border); }
+  .robot .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+  .robot .dot.on { background: var(--add); }
+  .robot .nm { flex: 1; min-width: 0; }
+  .robot .nm small { display: block; color: var(--text-3); font-size: 12px; }
+  .robot .nm input { font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 7px; padding: 4px 8px; width: 100%; }
+  .robot .acts { display: flex; gap: 6px; }
+  .sleep-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  /* Drawn here, not the browser's: room on both sides, and the arrow inside, never against the edge. */
+  /* Every text box on the page, one look: never the browser's own. */
+  input:not([type]), input[type=text], input[type=number], input[type=search], textarea {
+    font: inherit; font-size: 13px; color: var(--text); background: var(--hover); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 11px; box-sizing: border-box; min-width: 0; transition: border-color .15s, background .15s; }
+  input:not([type])::placeholder, input[type=text]::placeholder, input[type=number]::placeholder, textarea::placeholder { color: var(--text-3); }
+  input:not([type]):hover, input[type=text]:hover, input[type=number]:hover, textarea:hover { border-color: var(--text-3); }
+  input:not([type]):focus, input[type=text]:focus, input[type=number]:focus, textarea:focus {
+    outline: none; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--hover)); }
+  input[type=number] { -moz-appearance: textfield; }
+  input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  select { font: inherit; font-size: 13px; color: var(--text); background-color: var(--hover); border: 1px solid var(--border); border-radius: 8px;
+           padding: 6px 32px 6px 12px; cursor: pointer; -webkit-appearance: none; appearance: none;
+           background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a9a69d' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+           background-repeat: no-repeat; background-position: right 12px center; }
+  select:hover { border-color: var(--text-3); }
+  select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  select option { background: var(--surface); color: var(--text); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+  .pair > div { background: var(--surface); padding: 16px 18px; min-width: 0; }
+  .label { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  .code { font: 500 32px/1.1 var(--mono); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+  .address { font: 500 15px/1.35 var(--mono); word-break: break-all; }
+  .steps { margin: 0; padding-left: 18px; color: var(--text-2); display: grid; gap: 8px; }
+  .steps b { color: var(--text); font-weight: 600; }
+  @media (max-width: 520px) { .pair { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flash Bot</h1>
+  <p class="lede">Flash in a little desk robot. It sleeps when nothing is happening, wakes to your wake word, looks at you while you talk, and looks up to show you what Flash is doing. Until your robot arrives, the simulator does all of it on screen.</p>
+
+  <div class="stage">
+    <div class="bot">
+      <div class="head" id="head"><canvas id="face" width="320" height="240"></canvas></div>
+      <div class="base"></div>
+    </div>
+  </div>
+  <div class="row"><button type="button" class="primary" id="sim">Open Simulators</button></div>
+
+  <div class="sleep-row" id="robot-pick-row" hidden style="margin:22px 0 4px"><label for="robot-pick">This page is about</label><select id="robot-pick"></select></div>
+  <h2>Right now</h2>
+  <div class="card now">
+    <div class="now-line"><span class="dot" id="now-dot"></span><span id="now-state">Asking the robot…</span></div>
+    <p class="note" id="now-more" style="text-align:left;margin:4px 0 0"></p>
+    <div class="row" style="justify-content:flex-start">
+      <button type="button" id="do-sleep">Sleep now</button>
+      <button type="button" id="do-wake">Wake up</button>
+      <button type="button" id="do-dark">Screen black</button>
+      <button type="button" id="do-deep">Deep sleep</button>
+      <button type="button" id="do-restart">Restart</button>
+      <button type="button" id="do-beep">Test speaker</button>
+      <label class="keep"><input type="checkbox" id="keep"> Keep it asleep</label>
+    </div>
+  </div>
+
+  <h2>Control it</h2>
+  <div class="card control">
+    <div class="pad" id="pad" role="slider" tabindex="0" aria-label="Where it looks: drag, or use the arrow keys">
+      <span class="pad-cross"></span><span class="pad-dot" id="pad-dot"></span>
+    </div>
+    <div class="control-side">
+      <p class="note" style="text-align:left;margin:0 0 10px">Hold its screen for its menu: talk to it, put it to sleep or keep it asleep, send it home, Face ID, screen off, update or restart. Drag in the square to point its head. Its left and right edges turn it most of the way round, to look behind it. It goes back to looking on its own a few seconds after you let go.</p>
+      <div class="row" style="justify-content:flex-start;margin:0 0 12px">
+        <button type="button" id="home-now-btn">Home</button>
+        <button type="button" data-emote="happy">Happy</button>
+        <button type="button" data-emote="surprised">Surprised</button>
+        <button type="button" data-emote="sleepy">Sleepy</button>
+        <button type="button" data-emote="nod">Nod</button>
+        <button type="button" data-emote="shake">Shake</button>
+        <button type="button" data-emote="sad">Sad</button>
+        <button type="button" data-emote="angry">Angry</button>
+        <button type="button" data-emote="love">Love</button>
+        <button type="button" data-emote="wink">Wink</button>
+        <button type="button" data-emote="confused">Confused</button>
+        <button type="button" data-emote="excited">Excited</button>
+      </div>
+      <div class="row" style="justify-content:flex-start;margin:0 0 12px;align-items:center">
+        <span class="note" style="margin:0 4px 0 0">Focus:</span>
+        <button type="button" data-focus="25">25 min</button>
+        <button type="button" data-focus="50">50 min</button>
+        <button type="button" data-focus="0">End</button>
+      </div>
+      <p class="note" style="text-align:left;margin:-4px 0 12px">Its lights run down as a bar while you focus, and Flash's news waits till it's over (its questions still come through). Then a 5-minute break. You can also ask Flash to focus with you.</p>
+      <div class="row made-emotes" id="made-emotes" hidden style="justify-content:flex-start;margin:-4px 0 12px"></div>
+      <form class="say-row" id="say-form"><input id="say-text" maxlength="300" placeholder="Something for it to say" autocomplete="off"><button type="submit">Say</button></form>
+    </div>
+  </div>
+
+  <h2>Calibrate its head</h2>
+  <div class="card cal">
+    <p class="note" style="text-align:left;margin:0 0 12px">Move its head with these, straight to the servos. Set it looking straight at you and level,
+      and press the first button; then tilt it as far up as it goes, and press the second. It uses its whole range after that.</p>
+    <label class="cal-row"><span>Turn</span><input type="range" id="cal-yaw" min="200" max="824" step="1"><output id="cal-yaw-n"></output></label>
+    <label class="cal-row"><span>Tilt</span><input type="range" id="cal-pitch" min="200" max="824" step="1"><output id="cal-pitch-n"></output></label>
+    <div class="row" style="justify-content:flex-start">
+      <button type="button" id="cal-level">This is straight ahead and level</button>
+      <button type="button" id="cal-up">This is as far up as it goes</button>
+    </div>
+    <p class="note" id="cal-saved" style="text-align:left;margin:8px 0 0"></p>
+  </div>
+
+  <h2>Where you usually are</h2>
+  <div class="card home">
+    <p class="note" style="text-align:left;margin:0 0 12px">It looks here first: as it wakes, when it listens for you and can't see you, and when it rests.
+      Point it at your usual spot with the pad above, then press I'm usually here.</p>
+    <p id="home-now" style="margin:0 0 12px"></p>
+    <div class="row" style="justify-content:flex-start">
+      <button type="button" id="home-here">I'm usually here</button>
+      <button type="button" id="home-reset">Straight ahead</button>
+    </div>
+    <label class="keep" style="margin-top:12px"><input type="checkbox" id="follow"> Follow my face (off: it stays here, and turns here when you wake it by name)</label>
+    <label class="keep" style="margin-top:8px"><input type="checkbox" id="home-learn"> Learn it from where it finds my face</label>
+  </div>
+
+  <h2>Faces it knows</h2>
+  <div class="card">
+    <div class="row" style="justify-content:flex-start;margin:0 0 10px;align-items:center" id="face-setup-row">
+      <button type="button" id="face-setup">Set up face recognition</button>
+      <span class="note" id="face-setup-step" style="margin:0;text-align:left">Gets what it needs to know faces (once, about 40 MB).</span>
+    </div>
+    <div class="fw-bar" id="face-setup-bar" hidden style="margin:0 0 12px"><div id="face-setup-fill"></div></div>
+    <pre class="fw-log" id="face-log" hidden style="margin:0 0 12px"></pre>
+    <div class="enrol" id="enrol" hidden>
+      <svg viewBox="-116 -116 232 232" aria-hidden="true">
+        <g id="enrol-ring"></g>
+        <circle r="62" class="enrol-face"></circle>
+        <g id="enrol-arrow"><path d="M -22 0 H 26 M 12 -14 L 28 0 L 12 14"></path></g>
+        <circle id="enrol-dot" r="7"></circle>
+      </svg>
+      <div class="enrol-hint" id="enrol-hint" role="status" aria-live="polite">Look straight at the robot.</div>
+      <button type="button" id="enrol-stop">Stop</button>
+    </div>
+    <div id="people"></div>
+    <div class="say-row" style="margin-top:10px">
+      <input id="face-name" placeholder="Name" maxlength="30" autocomplete="off">
+      <button type="button" id="face-learn">Remember my face</button>
+    </div>
+    <label class="keep" style="margin:8px 0 0"><input type="checkbox" id="face-owner"> This is its owner</label>
+    <label class="keep" style="margin:8px 0 0"><input type="checkbox" id="find-faces" checked> Find faces on this computer</label>
+    <label class="keep" style="margin:8px 0 0"><input type="checkbox" id="hide-face-menu"> Hide Face ID in the robot's menu</label>
+    <p class="note" style="text-align:left;margin:4px 0 0" id="finder-line"></p>
+    <p class="note" style="text-align:left;margin:8px 0 0" id="face-note">Sit alone in front of it and press Remember: look
+      straight at it, then move your head slowly in a circle, following the arrow here and on its screen, until the ring is full. For surer
+      recognition, More angles beside a name takes about a minute more of them: two circles (a gentle one, then a bigger
+      one), then leaning in and back. It says hello to people it knows and follows its owner first, and gets to know its owner
+      better over time (other light, other angles). Faces are kept on this computer as numbers, never as pictures;
+      Forget deletes them. Needs Find faces on this computer. On the robot itself, hold its screen and tap Face ID: pick
+      who, or Someone new and say your name.</p>
+  </div>
+
+  <h2>What it sees</h2>
+  <div class="card live">
+    <div class="live-views" id="live-frame" hidden>
+      <figure><div class="live-frame"><img id="live" alt="What Flash Bot's camera sees, live"><div class="tags" aria-hidden="true"></div></div>
+        <figcaption>As it comes</figcaption></figure>
+      <figure><div class="live-frame"><canvas id="live-dark" width="320" height="240" aria-label="The same picture, brightened for the dark"></canvas><div class="tags" aria-hidden="true"></div></div>
+        <figcaption>Brightened for the dark</figcaption></figure>
+    </div>
+    <!-- The dark view's curve: dark parts lifted most, as this computer's face finder does. -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lift" color-interpolation-filters="sRGB"><feComponentTransfer>
+      <feFuncR type="gamma" amplitude="1" exponent="0.45" offset="0"/><feFuncG type="gamma" amplitude="1" exponent="0.45" offset="0"/>
+      <feFuncB type="gamma" amplitude="1" exponent="0.45" offset="0"/></feComponentTransfer></filter></svg>
+    <div class="row" style="justify-content:flex-start;margin-top:0">
+      <button type="button" id="live-btn" aria-pressed="false">Show what it sees</button>
+      <label class="keep"><input type="checkbox" id="boxes" checked> Boxes round people</label>
+      <label class="keep" for="night-cam">Night camera</label><select id="night-cam"></select>
+    </div>
+    <p class="note" style="text-align:left;margin:8px 0 0">Faces count from either picture: this computer looks at both. Night camera turns the robot's own
+      camera up for a dark room (grainier and a little slower); Auto does it by itself once it has been dark a while.</p>
+    <p class="note privacy">Live, from the robot straight to this page, only while it is open here. Nothing is saved or
+      kept, on the robot, in Flash or anywhere else, and nothing goes past your own network. A red light on its face
+      shows while you watch. To find your face, its pictures also go to this computer (Find faces on this computer,
+      in its settings), looked at in memory as they come and never kept.</p>
+  </div>
+
+  <h2>Voice</h2>
+  <div class="card sleep-row"><label class="keep" style="margin:0"><input type="checkbox" id="voice-out"> Voice mode speaks through the robot</label>
+    <label class="keep" style="margin:12px 0 0;flex-basis:100%"><input type="checkbox" id="only-when-asked"> Flash uses the robot only when I ask through a robot or voice mode</label>
+    <label class="keep" style="margin:12px 0 0;flex-basis:100%"><input type="checkbox" id="show-all-work"> Show Flash's work and sparks from chats started somewhere else</label>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">Off, it shows only what was started on it: a robot in the kitchen doesn't show what you're working on at your desk. Settings of its own lets each robot choose.</p>
+    <label class="keep" style="margin:12px 0 0;flex-basis:100%"><input type="checkbox" id="key-only"> Only a key card can allow what Flash asks</label>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">Make a card a key under Cards (Key: allow Flash's questions). With this on, its screen and a stroke of its head can still say no, but only tapping your key says yes. A card's ID can be copied by someone with the right reader, so it keeps honest people honest: not a lock for secrets.</p>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">Flash's voice in voice mode comes out of the robot instead of this computer.</p>
+    <label class="keep" style="margin:12px 0 0"><input type="checkbox" id="voice-in"> Voice mode listens through the robot</label>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">Voice mode in a chat hands the conversation to the robot: it hears you with its own
+      microphone, and says the replies. Say "voice off" to it to stop.</p>
+    <label class="keep" style="margin:12px 0 0"><input type="checkbox" id="greet-aloud"> Say hello aloud</label>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">When someone it knows comes into view after a while away, it
+      says "Hi" and their name out loud, as well as on its screen.</p>
+    <label class="vol-row"><span>Volume</span><input type="range" id="volume" min="0" max="100" step="5" value="80"><output id="volume-n">80</output></label></div>
+
+  <h2>Lights and touch</h2>
+  <div class="card">
+    <label class="vol-row" style="margin:0"><span>Lights</span><input type="range" id="lights" min="0" max="100" step="5" value="40"><output id="lights-n">40</output></label>
+    <p class="note" style="text-align:left;margin:10px 0 0">Its 12 lights follow its mood: a soft breath while it listens, spinning
+      while Flash works, a notification's colour, a warm glow when it's happy. 0 turns them off. Stroke the top of its head front
+      to back and it loves it; the other way, it's ruffled; rest a hand there and it settles.</p>
+    <p class="note" style="text-align:left;margin:14px 0 6px">Set them yourself:</p>
+    <div class="sleep-row">
+      <input type="color" id="light-colour" class="chip-colour" value="#ff8800" aria-label="Colour" title="Colour">
+      <select id="light-mode"><option value="solid">Steady</option><option value="breathe">Breathing</option><option value="spin">Spinning</option><option value="flash">Flashing</option><option value="rainbow">Rainbow</option></select>
+      <button type="button" id="light-set">Light them</button>
+      <button type="button" id="light-mood">Back to its mood</button>
+    </div>
+    <label class="vol-row" id="light-speed-row"><span>Speed</span><input type="range" id="light-speed" min="0" max="8" step="1" value="4"><output id="light-speed-n">1×</output></label>
+    <p class="note" style="text-align:left;margin:14px 0 6px">Light up when it's:</p>
+    <div class="reactions" id="reactions"></div>
+  </div>
+
+  <h2>NFC cards</h2>
+  <div class="card">
+    <div id="cards"></div>
+    <p class="note" style="text-align:left;margin:10px 0 0">Hold an NFC card or tag (a sticker, a key fob, a transit card) to the top of
+      its head: it remembers it and it appears here. Then choose what it does: ask Flash something ("what's on my calendar
+      today?"), start a timer, press a remote button, change its lights, send it to sleep, or run a script of yours from ~/.flash/bot-scripts on this computer.</p>
+  </div>
+
+  <h2>Remote control</h2>
+  <div class="card">
+    <div id="remotes"></div>
+    <div class="row" style="justify-content:flex-start;margin:12px 0 0">
+      <input type="text" id="ir-name" placeholder="Button name, like TV power" maxlength="30" style="flex:1;min-width:0">
+      <button type="button" id="ir-learn">Learn</button>
+    </div>
+    <p class="note" style="text-align:left;margin:10px 0 0" id="ir-note">It learns the buttons of your remote controls with its infrared
+      and presses them for you: ask Flash ("turn the TV off"), or give one to an NFC card. Name a button, press Learn, then point the
+      remote at the robot from close by and press that button once.</p>
+  </div>
+
+  <h2>Eye colour</h2>
+  <div class="card"><div class="swatches" id="swatches"></div><p class="note" style="text-align:left">The robot changes as you pick.</p></div>
+
+  <h2>Sleep</h2>
+  <div class="card sleep-row"><label for="sleep">Falls asleep after</label><select id="sleep"></select>
+    <label for="screen-off">Screen goes black</label><select id="screen-off"></select>
+    <label for="wake-by">Wake it by</label><select id="wake-by"></select>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">With nothing from you: no wake word, no pat on its head. A pat on top, or its wake word (or a tap on its screen, if you wake it that way), wakes it. Hold its screen for Sleep now, Keep asleep and more. To set it up again from scratch, hold its screen while it starts up (switch it off and on with a finger on the screen) for 8 seconds.</p></div>
+
+  <h2>Battery and deep sleep</h2>
+  <div class="card">
+    <p class="note" style="text-align:left;margin:0 0 10px" id="power-line">Waiting to hear from it.</p>
+    <div class="sleep-row">
+      <label for="deep-after">Deep sleep</label><select id="deep-after"></select>
+      <span>Every night from</span><span class="tpick" id="deep-from"></span>
+      <span>until</span><span class="tpick" id="deep-until"></span>
+      <button type="button" id="deep-now">Deep sleep now</button>
+    </div>
+    <p class="note" style="text-align:left;margin:10px 0 0">Deep sleep turns its screen, lights, servos and chip off: it lasts far
+      longer on battery, but can't hear its wake word. Touch its screen to wake it (at night it also wakes by itself when the
+      night ends). It sleeps deeply by itself when its battery is nearly empty, and rests its neck when a servo gets too warm or
+      strains against something, moving again once it has cooled. An NFC card can send it into deep sleep too.</p>
+  </div>
+
+  <h2>Your robots</h2>
+  <div class="card"><div id="robots"></div></div>
+
+  <h2>Its firmware</h2>
+  <div class="card">
+    <div class="row" style="justify-content:flex-start;margin-top:0;align-items:center">
+      <button type="button" id="fw-wifi" class="primary">Update over Wi-Fi</button>
+      <button type="button" id="fw-install">Install with a cable</button>
+      <span class="note" id="fw-step" style="margin:0;text-align:left"></span>
+    </div>
+    <div class="fw-bar" id="fw-bar" hidden><div id="fw-fill"></div></div>
+    <pre class="fw-log" id="fw-log" hidden></pre>
+    <p class="note" style="text-align:left;margin:8px 0 0" id="fw-built"></p>
+    <p class="note" style="text-align:left;margin:8px 0 0">Builds its firmware on this computer and puts it on the robot. <b>Update over Wi-Fi</b>
+      sends it over your network, no cable: the robot shows how far, and restarts into it (if anything goes wrong, it keeps the
+      firmware it has). The very first install, or one from before Wi-Fi updates, needs <b>Install with a cable</b>: plug it into
+      this computer over USB-C (a cable that carries data, not a charge-only one). The first build takes several minutes (it gets
+      the build tools once, a few hundred MB); after that, about one.</p>
+  </div>
+
+  <h2>Pair your robot</h2>
+  <div class="card">
+    <ol class="steps">
+      <li>Put the firmware on it: plug it into this computer over USB-C and press <b>Install on the robot</b> above.</li>
+      <li>On first start, tap its screen: pick your Wi-Fi, type its password on the screen, and it finds this computer by itself while a code is showing below. Then type the code. (Or join the Wi-Fi called <b>Flash Bot</b> from a phone or computer and type an address and code from below.)</li>
+      <li>That's it: it remembers both, and finds Flash again when it restarts.</li>
+    </ol>
+  </div>
+  <div class="pair" style="margin-top:12px">
+    <div><div class="label">Address</div><div id="addresses" class="address">…</div></div>
+    <div><div class="label">Code</div><div class="code" id="code">··· ···</div><div class="label" id="expires" style="margin:6px 0 0"></div><button type="button" id="newcode" style="margin-top:8px">New code</button></div>
+  </div>
+</main>
+<script src="mood.js"></script>
+<script src="face.js"></script>
+<script src="colour.js"></script>
+<script>
+"use strict";
+const Flash = parent.Flash;
+const $ = (s) => document.querySelector(s);
+const now = () => performance.now() / 1000;
+const mood = new FlashBotMood.Mood(now());
+const ctx = $("#face").getContext("2d");
+// Flash's own look.
+(function borrowTheme() {
+  const from = getComputedStyle(parent.document.documentElement);
+  for (const name of ["--bg", "--surface", "--border", "--text", "--text-2", "--text-3", "--accent", "--accent-text", "--add", "--hover", "--sans", "--serif", "--mono"]) {
+    const value = from.getPropertyValue(name).trim();
+    if (value) document.documentElement.style.setProperty(name, value);
+  }
+})();
+
+// --- Several robots: which one this page is about, and settings each keeps of its own --------------
+
+// Settings a robot can keep of its own (its eyes, voice, sleep, lights, head): the rest are shared.
+const OWN_ABLE = ["eyes", "sleep", "screen_off", "wake_by", "asleep", "volume", "lights", "lights_off", "deep_sleep",
+  "night_camera", "greet_aloud", "follow", "home_learn", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
+let robotsKnown = [];  // the paired robots, as Flash lists them
+let chosenRobot = "";  // the one this page is about (its id)
+let prefs = {};        // the "prefs" setting: {hide_face_menu, only_when_asked, robots: {id: {setting: value}}}
+try { chosenRobot = localStorage.getItem("flashbot-robot") || ""; } catch { /* no storage: the first */ }
+const ownOf = (id) => (prefs.robots && prefs.robots[id]) || null;
+function savePrefs() {
+  return Flash.request("extension-setting", "bot", { id: "prefs", value: JSON.stringify(prefs) }).catch((err) => Flash.toast(err.message));
+}
+// A setting written from this page: into the picked robot's own when it keeps its own, else shared.
+function setting(id, value) {
+  const own = ownOf(chosenRobot);
+  if (own && OWN_ABLE.includes(id)) {
+    prefs = { ...prefs, robots: { ...prefs.robots, [chosenRobot]: { ...own, [id]: value } } };
+    return savePrefs();
+  }
+  return Flash.request("extension-setting", "bot", { id, value });
+}
+// The values the page shows: the shared ones, with the picked robot's own over them.
+function valuesFor(values) {
+  try { prefs = JSON.parse(values.prefs || "{}") || {}; } catch { prefs = {}; }
+  setTimeout(showPrivacy);
+  return { ...values, ...(ownOf(chosenRobot) || {}) };
+}
+// Simulated robots added in the Simulators panel: in the list as "(Simulated) name".
+async function simRobots() {
+  try {
+    const mine = ((await Flash.request("extensions")).extensions || []).find((e) => e.name === "bot");
+    const kept = JSON.parse((mine && mine.values && mine.values.prefs) || "{}") || {};
+    return (kept.sims || []).filter((s) => s && s.id).map((s) => ({ id: s.id, device: `(Simulated) ${s.name}`, sim: true, seen: simSeen[s.id] || 0 }));
+  } catch { return []; }
+}
+const simSeen = {};  // when each simulated robot last said how it is (it runs while its simulator is open)
+async function findRobots() {
+  try { robotsKnown = ((await Flash.request("browsers")).browsers || []).filter((b) => b.paired && b.product === "robot"); } catch { robotsKnown = []; }
+  robotsKnown = robotsKnown.concat(await simRobots());
+  if (!robotsKnown.some((r) => r.id === chosenRobot)) chosenRobot = (robotsKnown.find((r) => r.desk) || robotsKnown[0] || {}).id || "";
+  const pick = $("#robot-pick");
+  pick.replaceChildren(...robotsKnown.map((r) => Object.assign(document.createElement("option"), { value: r.id, textContent: r.device + (r.desk ? " (on my desk)" : "") })));
+  pick.value = chosenRobot;
+  $("#robot-pick-row").hidden = robotsKnown.length < 2;
+}
+$("#robot-pick").onchange = (e) => {
+  try { localStorage.setItem("flashbot-robot", e.target.value); } catch { /* fine: this visit only */ }
+  location.reload();  // everything on the page is that robot's now
+};
+
+// --- Right now: how the robot is, and what to ask of it ------------------------
+
+const STATE_WORDS = { sleep: "Asleep", waking: "Waking up", idle: "Awake", listening: "Listening", thinking: "Thinking", speaking: "Talking", alert: "Showing you something", happy: "Happy" };
+let lastHeard = 0;
+function showStatus(s) {
+  if (s.state === "deep sleep") {
+    lastHeard = 0;  // not expected to be heard from: the "not heard from lately" line stays away
+    $("#now-state").textContent = "In deep sleep";
+    $("#now-dot").className = "dot sleep";
+    $("#now-more").textContent = `${s.why || ""} Touch its screen to wake it.`;
+    return;
+  }
+  showPower(s);
+  $("#fw-built").textContent = s.built ? `On the robot now: built ${s.built}.` : "";
+  lastHeard = Date.now();
+  const word = s.held ? "Kept asleep" : STATE_WORDS[s.state] || "Awake";
+  $("#now-state").textContent = word;
+  $("#now-dot").className = "dot " + (s.state === "sleep" ? "sleep" : "on");
+  const up = s.up >= 3600 ? `${Math.floor(s.up / 3600)} h ${Math.floor(s.up % 3600 / 60)} min` : `${Math.max(1, Math.round(s.up / 60))} min`;
+  const why = s.restarted ? `Last restart: ${s.restarted} ` : "";
+  $("#now-more").textContent = `${why}Up ${up}. Wi-Fi ${s.wifi} dBm.` + (s.camera === false ? " Camera off." : s.fps != null ? ` Camera ${s.fps} pictures a second.` : "") + (s.spoke ? ` Speaking: ${s.spoke}.` : "")
+    + (s.built ? ` Firmware built ${s.built}.` : " Firmware from before this page could say when it was built: flash it again.")
+    + (s.yaw_at === undefined || s.yaw_at === -2 ? ""
+       : s.yaw_at < 0 && s.pitch_at < 0 ? (s.servo_power === 0
+           ? " Its servos aren't answering, and the chip in its base that switches their power didn't answer either: check the cable between the screen and the base."
+           : " Its servos aren't answering though their power is switched on: check the cable to each servo.")
+       : s.yaw_at < 0 ? " Its turning servo isn't answering."
+       : s.pitch_at < 0 ? " Its tilting servo isn't answering."
+       : ` Servos: turn at ${s.yaw_at}, tilt at ${s.pitch_at} (aiming ${s.yaw_to} degrees, ${s.pitch_to} degrees).`)
+    + (s.woke_by ? ` Last woken by ${s.woke_by}, ${s.woke_ago < 90 ? s.woke_ago + " s" : Math.round(s.woke_ago / 60) + " min"} ago.` : "")
+    + (s.finder === "computer" ? " Finding faces on this computer."
+       : s.finder === "robot" ? " Finding faces with its own chip (this computer's face finder isn't running)."
+       : s.finder === "skin" ? " Finding faces by skin colour only: this computer's face finder isn't running, and its own face model isn't in this build." : "")
+    + (s.who ? ` Sees ${s.who}.` : "")
+    + (s.night ? ` Its night camera is on${s.night_mode === "Auto" ? " (by itself: it's been dark)" : ""}.` : "")
+    + (s.stream === false ? " It isn't hearing Flash: its link for news from Flash is down, so moves, settings and replies can't reach it."
+       : s.stream ? ` Hearing Flash (${s.events} messages so far).` : "")
+    + (s.signal ? ` Last move or signal it got: ${s.signal}, ${s.signal_ago} s ago.` : s.built ? " It hasn't had a move or signal from Flash since it started." : "")
+    + (s.timers && s.timers.length ? " Timers: " + s.timers.map(t => `${t.label} in ${t.left >= 3600 ? Math.round(t.left / 360) / 10 + " h" : Math.ceil(t.left / 60) + " min"}`).join(", ") + "." : "");
+  $("#keep").checked = !!s.held;
+  // Whether this computer's face finder is running (it is when the robot says the faces come from here).
+  $("#finder-line").textContent = s.finder === "computer" ? "Running: this computer is finding faces in its pictures."
+    : $("#find-faces").checked ? "Not running: the robot is finding faces with its own chip, which can't tell who is who. This computer's face finder starts with Flash (it needs Flash's dev version; the first time, it installs OpenCV, which takes a minute)."
+    : "Off: the robot finds faces with its own chip, and can't tell who is who.";
+  if (s.ip) robotAt = { ip: s.ip, port: s.viewer || 81 };
+  // Its camera off (it kept crashing it): the live view says so instead of failing to connect.
+  $("#live-btn").disabled = s.camera === false;
+  $("#live-btn").title = s.camera === false ? "The camera is off until the robot is switched off and on" : "";
+  if (liveAgain && robotAt) { liveAgain = false; clearInterval(liveAsk); startLive(); }
+}
+setInterval(() => {
+  if (lastHeard && Date.now() - lastHeard > 90000) { $("#now-state").textContent = "Not heard from lately"; $("#now-dot").className = "dot"; }
+}, 5000);
+Flash.on("*", (e) => {
+  // With several robots, Right now is the picked one's.
+  const said = e.from || (e.data && e.data.sim) || "";
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "status" && e.data && e.data.sim) simSeen[e.data.sim] = Date.now() / 1000;
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "status" && (!said || !chosenRobot || said === chosenRobot)) showStatus(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-people") showPeople(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "firmware-progress") showInstall(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-setup") showFaceSetup(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-enrol") showEnrol(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "faces" && liveKey) showTags(e.data || {});
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "greet_aloud") $("#greet-aloud").checked = !!e.value;
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "lights_off") { lightsOff = String(e.value || "").split(",").filter(Boolean); showReactions(); }
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "lights") { $("#lights").value = e.value; $("#lights-n").textContent = e.value; }
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "cards" && !staleEcho("cards", e.value)
+      && !document.activeElement.closest?.("#cards")) { cardsKept = parsed(e.value); showCards(); }
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "ir_codes" && !staleEcho("ir_codes", e.value)) {
+    remotesKept = parsed(e.value); showRemotes(); showCards();
+  }
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "ir-learned") irHeard(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "emotes") { madeEmotes = (e.data || {}).emotes || []; showMadeEmotes(); showCards(); }
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "nfc-tap") {
+    const d = e.data || {};
+    if (d.uid && cardsKept[d.uid] && d.kind) cardsKept[d.uid].kind = d.kind;
+    if (d.uid && !cardsKept[d.uid]) cardsKept[d.uid] = { name: d.name || "Card", do: "", value: "", kind: d.kind || "" };
+    showCards(d.uid);
+    if (d.new) Flash.toast(`A new card: choose what "${d.name}" does.`);
+  }
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "volume") { $("#volume").value = e.value; $("#volume-n").textContent = e.value; }
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "asleep") $("#keep").checked = !!e.value;
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "find_faces") $("#find-faces").checked = e.value !== false;
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "night_camera" && $("#night-cam").options.length) $("#night-cam").value = e.value;
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "wake_by" && $("#wake-by").options.length) $("#wake-by").value = e.value;
+  if (e.type === "extension-setting" && e.name === "bot" && /^home_/.test(e.id)) {
+    if (e.id === "home_yaw") home.yaw = +e.value || 0;
+    if (e.id === "home_pitch") home.pitch = +e.value || 0;
+    if (e.id === "home_learn") home.learn = !!e.value;
+    homeShow();
+  }
+});
+// To the robot picked at the top (when there are several), not every one.
+const to = () => (robotsKnown.length > 1 && chosenRobot ? { to: chosenRobot } : {});
+const signal = (name, data) => Flash.request("extension-signal", "bot", { signal: name, data, ...to() }).catch((e) => Flash.toast(e.message));
+$("#do-sleep").onclick = () => signal("sleep");
+$("#do-wake").onclick = () => signal("wake");
+$("#do-restart").onclick = () => signal("restart");
+// Two tones from the robot's own speaker, with no Flash or voice model in the way; then what it said happened.
+$("#do-beep").onclick = () => { signal("beep"); setTimeout(() => signal("status?"), 1500); };
+$("#keep").onchange = (e) => setting("asleep", e.target.checked).catch((err) => Flash.toast(err.message));
+signal("status?");
+setTimeout(() => { if (!lastHeard) { $("#now-state").textContent = "Not heard from yet"; $("#now-more").textContent = "Is it on, and on the same Wi-Fi as Flash?"; } }, 6000);
+
+// --- Control it: point its head, a face or a gesture, something to say ----------
+
+const send = (name, data) => Flash.request("extension-signal", "bot", { signal: name, data, ...to() }).catch((e) => Flash.toast(e.message));
+// After moving it, how it is a moment later: Right now says whether the move got to it.
+let statusAskTimer = 0;
+const askStatusSoon = () => { clearTimeout(statusAskTimer); statusAskTimer = setTimeout(() => send("status?", {}), 1500); };
+const pad = $("#pad"), padDot = $("#pad-dot");
+let aim = { x: 0, y: 0 }, aimSent = 0, aimTimer = 0;
+// X, Y in -1..1 across the pad: right and up turn it right and up.
+function point(x, y) {
+  aim = { x: Math.max(-1, Math.min(1, x)), y: Math.max(-1, Math.min(1, y)) };
+  padDot.style.left = `${(aim.x + 1) * 50}%`;
+  padDot.style.top = `${(1 - aim.y) * 50}%`;
+  // At most about eight a second: the servos can't follow more, and Flash needn't carry more.
+  // As a share of its reach, -1..1: the robot turns that into degrees from its own calibrated
+  // range, so the top of the pad is as far up as its head goes.
+  const go = () => { aimSent = Date.now(); send("look", { x: +aim.x.toFixed(3), y: +aim.y.toFixed(3) }); askStatusSoon(); };
+  clearTimeout(aimTimer);
+  if (Date.now() - aimSent > 120) go(); else aimTimer = setTimeout(go, 120);
+}
+function fromPointer(e) {
+  const r = pad.getBoundingClientRect();
+  point(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+}
+pad.addEventListener("pointerdown", (e) => { pad.setPointerCapture(e.pointerId); fromPointer(e); });
+pad.addEventListener("pointermove", (e) => { if (pad.hasPointerCapture(e.pointerId)) fromPointer(e); });
+pad.addEventListener("pointerup", () => setTimeout(() => { padDot.style.left = "50%"; padDot.style.top = "50%"; }, 4000));
+pad.addEventListener("keydown", (e) => {
+  const step = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.15], ArrowDown: [0, -0.15] }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  point(aim.x + step[0], aim.y + step[1]);
+});
+for (const b of document.querySelectorAll("[data-emote]")) b.onclick = () => send("emote", { name: b.dataset.emote });
+for (const b of document.querySelectorAll("[data-focus]")) b.onclick = () => send("focus", { minutes: Number(b.dataset.focus), break: 5 });
+$("#say-form").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("#say-text").value.trim();
+  if (!text) return;
+  send("say", { text, id: "" });
+  $("#say-text").value = "";
+};
+
+// --- Where you usually are ------------------------------------------------------
+
+// The spot in words: "a little to the left, a bit up".
+function spotWords(yaw, pitch) {
+  const side = Math.abs(yaw) < 5 ? "straight ahead" : `${Math.abs(yaw) < 15 ? "a little" : "well"} to its ${yaw < 0 ? "left" : "right"}`;
+  const up = pitch > 25 ? ", looking well up" : pitch > 12 ? ", looking a bit up" : pitch < -3 ? ", looking down" : "";
+  return side + up;
+}
+const home = { yaw: 0, pitch: 8, learn: true };
+function homeShow() {
+  $("#home-now").textContent = `Now: ${spotWords(home.yaw, home.pitch)} (${Math.round(home.yaw)}°, ${Math.round(home.pitch)}° up).`;
+  $("#home-learn").checked = home.learn;
+}
+$("#home-now-btn").onclick = () => { send("home", {}); askStatusSoon(); };
+$("#home-here").onclick = () => { send("home-here", {}); Flash.toast("It'll look there first"); askStatusSoon(); };
+$("#home-reset").onclick = async () => {
+  try {
+    await setting("home_yaw", 0);
+    await setting("home_pitch", 8);
+    Object.assign(home, { yaw: 0, pitch: 8 });
+    homeShow();
+  } catch (e) { Flash.toast(e.message); }
+};
+$("#follow").onchange = (e) => setting("follow", e.target.checked).catch((err) => Flash.toast(err.message));
+$("#home-learn").onchange = (e) => setting("home_learn", e.target.checked).catch((err) => Flash.toast(err.message));
+
+// --- Calibrate its head: straight to the servos, then saved in Flash --------------
+
+const cal = { yaw: 512, pitch: 512, saved: { head_yaw: 512, head_level: 512, head_up: 580 } };
+let calTimer = 0, calSent = 0;
+function calMove() {
+  $("#cal-yaw-n").textContent = cal.yaw;
+  $("#cal-pitch-n").textContent = cal.pitch;
+  const go = () => { calSent = Date.now(); send("servo", { yaw: cal.yaw, pitch: cal.pitch }); askStatusSoon(); };
+  clearTimeout(calTimer);
+  if (Date.now() - calSent > 120) go(); else calTimer = setTimeout(go, 120);
+}
+function calShow() {
+  const s = cal.saved;
+  $("#cal-saved").textContent = `Saved: straight ahead ${s.head_yaw}, level ${s.head_level}, as far up ${s.head_up}.`;
+}
+$("#cal-yaw").oninput = (e) => { cal.yaw = +e.target.value; calMove(); };
+$("#cal-pitch").oninput = (e) => { cal.pitch = +e.target.value; calMove(); };
+async function calSave(values) {
+  try {
+    for (const [id, value] of Object.entries(values)) await setting(id, value);
+    Object.assign(cal.saved, values);
+    calShow();
+    Flash.toast("Saved. It uses these now.");
+  } catch (e) { Flash.toast(e.message); }
+}
+$("#cal-level").onclick = () => calSave({ head_yaw: cal.yaw, head_level: cal.pitch });
+$("#cal-up").onclick = () => calSave({ head_up: cal.pitch });
+
+// --- What it sees: live, only while watched here ---------------------------------
+
+let robotAt = null;   // its address on your network and the live view's port, from its status
+let liveKey = "";
+function liveSignal(on) {
+  return Flash.request("extension-signal", "bot", { signal: "camera", data: on ? { on: true, key: liveKey, boxes: $("#boxes").checked } : { on: false } })
+    .catch((e) => Flash.toast(e.message));
+}
+async function startLive() {
+  if (!robotAt) { Flash.toast("The robot hasn't said where it is yet. Is it on?"); return; }
+  liveKey = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  await liveSignal(true);
+  // A moment for the key to reach the robot through Flash before the stream is asked for.
+  await new Promise((r) => setTimeout(r, 600));
+  if (!liveKey) return;
+  $("#live").src = `http://${robotAt.ip}:${robotAt.port}/stream?k=${liveKey}`;
+  $("#live-frame").hidden = false;
+  drawDark();
+  $("#live-btn").textContent = "Stop";
+  $("#live-btn").setAttribute("aria-pressed", "true");
+}
+function stopLive() {
+  if (!liveKey) return;
+  liveKey = "";
+  $("#live").removeAttribute("src");
+  $("#live-frame").hidden = true;
+  $("#live-btn").textContent = "Show what it sees";
+  $("#live-btn").setAttribute("aria-pressed", "false");
+  liveSignal(false);
+}
+$("#live-btn").onclick = () => { liveAgain = false; clearInterval(liveAsk); return liveKey ? stopLive() : startLive(); };
+$("#boxes").onchange = () => { if (liveKey) liveSignal(true); };
+// Lost (it restarted, or dropped off the Wi-Fi): stopped, then picked up again by itself as soon
+// as the robot says it is back, with a new key, as it forgot the old one.
+let liveAgain = false, liveAsk = 0, liveTries = 0;
+$("#live").onload = () => { liveTries = 0; };
+$("#live").onerror = () => {
+  if (!liveKey) return;
+  // A few tries, then a plain message, never round and round.
+  if (++liveTries > 3) {
+    liveTries = 0;
+    stopLive();
+    liveAgain = false;
+    clearInterval(liveAsk);
+    $("#live-btn").textContent = "Show what it sees";
+    Flash.toast("Couldn't get the robot's camera. Is it on the same Wi-Fi as this computer?");
+    return;
+  }
+  if (location.protocol === "https:") {
+    Flash.toast("The live view needs Flash opened over your network (http), not https.");
+    stopLive();
+    return;
+  }
+  stopLive();
+  liveAgain = true;
+  $("#live-btn").textContent = "Reconnecting…";
+  clearInterval(liveAsk);
+  liveAsk = setInterval(() => signal("status?"), 3000);
+  setTimeout(() => {
+    if (!liveAgain) return;
+    liveAgain = false;
+    clearInterval(liveAsk);
+    $("#live-btn").textContent = "Show what it sees";
+    Flash.toast("Couldn't reach the robot's camera.");
+  }, 45000);
+};
+// The second view: the same live picture, brightened, drawn as it comes.
+function drawDark() {
+  const canvas = $("#live-dark"), ctx = canvas.getContext("2d"), img = $("#live");
+  const step = () => {
+    if (!liveKey) return;
+    if (img.complete && img.naturalWidth) {
+      ctx.filter = "url(#lift)";
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// Gone from the page: the robot stops sending.
+addEventListener("pagehide", stopLive);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopLive(); });
+
+$("#voice-in").onchange = (e) => setting("voice_in", e.target.checked).catch((err) => Flash.toast(err.message));
+// --- Its body: lights, NFC cards, remote buttons (kept in Flash as JSON settings) ----------------
+
+let cardsKept = {}, remotesKept = {};
+const parsed = (text) => { try { const v = JSON.parse(text || "{}"); return v && typeof v === "object" ? v : {}; } catch (_) { return {}; } };
+// What the page last saved of each record: an echo of an older save (two saves close together come
+// back in any order) never draws over it.
+const savedLast = {};
+const saveRecords = (id, value) => {
+  savedLast[id] = { json: JSON.stringify(value), at: Date.now() };
+  return setting(id, savedLast[id].json).catch((err) => Flash.toast(err.message));
+};
+const staleEcho = (id, value) => {
+  const last = savedLast[id];
+  if (!last || Date.now() - last.at > 4000) return false;
+  try { return JSON.stringify(JSON.parse(value || "{}")) !== JSON.stringify(JSON.parse(last.json)); } catch (_) { return true; }
+};
+
+// What Flash and its menu may do: kept together in one setting.
+let limits = {};
+function showLimits(json) {
+  try { limits = JSON.parse(json || "{}") || {}; } catch { limits = {}; }
+  prefs = limits;
+  $("#hide-face-menu").checked = !!limits.hide_face_menu;
+  $("#only-when-asked").checked = !!limits.only_when_asked;
+  showPrivacy();
+}
+// Whether the picked robot shows work from chats started elsewhere: its own choice, else the shared one (off).
+function showPrivacy() {
+  const own = ownOf(chosenRobot);
+  $("#show-all-work").checked = own && "show_all_work" in own ? !!own.show_all_work : !!prefs.show_all_work;
+  $("#key-only").checked = own && "key_only" in own ? !!own.key_only : !!prefs.key_only;
+}
+$("#key-only").onchange = () => {
+  const v = $("#key-only").checked, own = ownOf(chosenRobot);
+  prefs = own ? { ...prefs, robots: { ...prefs.robots, [chosenRobot]: { ...own, key_only: v } } } : { ...prefs, key_only: v };
+  savePrefs();
+};
+$("#show-all-work").onchange = () => {
+  const v = $("#show-all-work").checked, own = ownOf(chosenRobot);
+  prefs = own ? { ...prefs, robots: { ...prefs.robots, [chosenRobot]: { ...own, show_all_work: v } } } : { ...prefs, show_all_work: v };
+  savePrefs();
+};
+function saveLimits() {
+  prefs = { ...prefs, hide_face_menu: $("#hide-face-menu").checked, only_when_asked: $("#only-when-asked").checked };
+  savePrefs();
+}
+$("#hide-face-menu").onchange = $("#only-when-asked").onchange = saveLimits;
+// Its lights by hand: until set back to its mood.
+// Speed: a quarter as fast to four times as fast, in even steps either side of usual.
+const LIGHT_SPEEDS = [.25, .35, .5, .7, 1, 1.4, 2, 2.8, 4];
+const lightSpeed = () => LIGHT_SPEEDS[+$("#light-speed").value] || 1;
+const lightNow = () => signal("lights", { colour: $("#light-colour").value, mode: $("#light-mode").value, seconds: 0, speed: lightSpeed() });
+const showSpeed = () => {
+  $("#light-speed-n").textContent = `${lightSpeed()}×`;
+  $("#light-speed-row").classList.toggle("off", $("#light-mode").value === "solid");
+};
+$("#light-speed").oninput = showSpeed;
+$("#light-speed").onchange = lightNow;
+$("#light-mode").addEventListener("change", showSpeed);
+showSpeed();
+$("#light-set").onclick = lightNow;
+$("#light-mood").onclick = () => signal("lights", { colour: "", mode: "off", seconds: 0 });
+
+// Deep sleep: after its screen goes dark, nightly, or now.
+$("#deep-now").onclick = $("#do-deep").onclick = () => signal("deep-sleep", {});
+$("#do-dark").onclick = () => signal("screen-black", {});
+const DEEP_AFTER = [[0, "Never"], [5, "5 minutes after its screen goes black"], [15, "15 minutes after its screen goes black"],
+  [60, "1 hour after its screen goes black"]];
+$("#deep-after").replaceChildren(...DEEP_AFTER.map(([m, label]) => Object.assign(document.createElement("option"), { value: m, textContent: label })));
+// A time of day: a button showing it, opening a panel of the 24 hours and the quarter hours, and a way to clear it.
+function timePicker(box, placeholder, onPick) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const btn = Object.assign(document.createElement("button"), { type: "button" });
+  const pop = Object.assign(document.createElement("div"), { className: "pop", hidden: true });
+  box.replaceChildren(btn, pop);
+  const me = { value: "", set(v) { me.value = /^\d{2}:\d{2}$/.test(v || "") ? v : ""; btn.textContent = me.value || placeholder; btn.classList.toggle("unset", !me.value); draw(); } };
+  let hour = null;
+  function draw() {
+    const [h, m] = me.value ? me.value.split(":").map(Number) : [hour, null];
+    pop.innerHTML = '<div class="lab">Hour</div><div class="grid hrs"></div><div class="lab">Minute</div><div class="grid min"></div><div class="foot"><button type="button" class="clear">Clear</button><button type="button" class="done">Done</button></div>';
+    for (let i = 0; i < 24; i++) {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: pad(i) });
+      b.classList.toggle("on", i === (hour ?? h));
+      b.onclick = () => { hour = i; const mm = me.value ? me.value.split(":")[1] : "00"; pick(`${pad(i)}:${mm}`); };
+      pop.querySelector(".hrs").appendChild(b);
+    }
+    for (const mm of [0, 15, 30, 45]) {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: ":" + pad(mm) });
+      b.classList.toggle("on", me.value && mm === m);
+      b.onclick = () => pick(`${pad(hour ?? h ?? 22)}:${pad(mm)}`);
+      pop.querySelector(".min").appendChild(b);
+    }
+    pop.querySelector(".clear").onclick = () => { hour = null; pick(""); pop.hidden = true; };
+    pop.querySelector(".done").onclick = () => { pop.hidden = true; };
+  }
+  function pick(v) { me.set(v); onPick(); }
+  btn.onclick = () => {
+    const open = pop.hidden;
+    for (const p of document.querySelectorAll(".tpick .pop")) p.hidden = true;
+    pop.hidden = !open; hour = me.value ? Number(me.value.split(":")[0]) : null; draw();
+  };
+  document.addEventListener("click", (e) => { if (!box.contains(e.target)) pop.hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") pop.hidden = true; });
+  me.set("");
+  return me;
+}
+const pickers = { from: timePicker($("#deep-from"), "Off", () => saveDeep()), until: timePicker($("#deep-until"), "Off", () => saveDeep()) };
+
+function showDeep(json) {
+  let d = {};
+  try { d = JSON.parse(json || "{}") || {}; } catch { d = {}; }
+  $("#deep-after").value = String(d.after || 0);
+  pickers.from.set(d.from || "");
+  pickers.until.set(d.until || "");
+}
+function saveDeep() {
+  const d = { after: Number($("#deep-after").value) || 0, from: pickers.from.value, until: pickers.until.value };
+  // a night needs both ends: with only one picked so far, it is kept here until the other is
+  if (!!d.from !== !!d.until) return;
+  setting("deep_sleep", JSON.stringify(d)).catch((err) => Flash.toast(err.message));
+}
+$("#deep-after").onchange = saveDeep;
+function showPower(s) {
+  if (s.battery === undefined) return;
+  const parts = [];
+  parts.push(s.battery >= 0 ? `Battery ${s.battery}%${s.charging ? ", charging" : ""}.` : "Its battery level isn't known.");
+  if (s.amps >= 0) parts.push(`Drawing ${s.amps} A at ${s.volts} V.`);
+  const temps = (s.servo_c || []).filter((c) => c >= 0);
+  if (temps.length) parts.push(`Neck servos ${temps.join(" and ")} C.`);
+  if (s.neck_resting) parts.push("Resting its neck to cool down.");
+  $("#power-line").textContent = parts.join(" ");
+}
+
+const REACTIONS = [["listening", "Listening"], ["working", "Working"], ["speaking", "Speaking"], ["happy", "Happy"],
+  ["notifications", "Showing a notification"], ["alarm", "Ringing a timer"], ["petting", "Being stroked"],
+  ["cards", "Reading a card"], ["remote", "Using the remote"]];
+let lightsOff = [];
+function showReactions() {
+  $("#reactions").replaceChildren(...REACTIONS.map(([id, label]) => {
+    const row = document.createElement("label");
+    row.className = "keep";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !lightsOff.includes(id);
+    box.onchange = () => {
+      lightsOff = REACTIONS.map(([k]) => k).filter((k) => k === id ? !box.checked : lightsOff.includes(k));
+      setting("lights_off", lightsOff.join(",")).catch((err) => Flash.toast(err.message));
+    };
+    row.append(box, " " + label);
+    return row;
+  }));
+}
+showReactions();
+$("#lights").oninput = (e) => { $("#lights-n").textContent = e.target.value; };
+$("#lights").onchange = (e) => setting("lights", Number(e.target.value)).catch((err) => Flash.toast(err.message));
+
+const CARD_DOES = [
+  ["", "Nothing yet"], ["ask", "Ask Flash"], ["timer", "Start a timer"], ["remote", "Press a remote button"],
+  ["lights", "Set its lights"], ["sleep", "Go to sleep"], ["deep_sleep", "Deep sleep"], ["wake", "Wake and listen"], ["home", "Look home"], ["emote", "Make a face"],
+  ["script", "Run a script"], ["key", "Key: allow Flash's questions"],
+];
+const EMOTES = ["happy", "love", "excited", "surprised", "wink", "sleepy", "confused", "sad", "dizzy"];
+// Emotes Flash made (make_emote), kept on this computer: the helper there says which, and plays them.
+let madeEmotes = [];
+function showMadeEmotes() {
+  const box = $("#made-emotes");
+  box.replaceChildren();
+  box.hidden = !madeEmotes.length;
+  if (!madeEmotes.length) return;
+  box.appendChild(Object.assign(document.createElement("span"), { className: "note", textContent: "Made by Flash:", style: "margin:0 4px 0 0" }));
+  for (const e of madeEmotes) {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: e.name, title: e.description || `${e.seconds} s` });
+    b.onclick = () => Flash.request("extension-signal", "bot", { signal: "emote-play", data: { name: e.name, robot: chosenRobot || "" } }).catch((err) => Flash.toast(err.message));
+    box.appendChild(b);
+  }
+}
+Flash.request("extension-signal", "bot", { signal: "emotes?", data: {} }).catch(() => {});
+function cardValue(uid, card) {
+  const set = (v) => { cardsKept[uid] = { ...cardsKept[uid], value: v }; saveRecords("cards", cardsKept); };
+  if (card.do === "remote" || card.do === "emote") {
+    const pick = Object.assign(document.createElement("select"), { className: "val" });
+    const options = card.do === "remote" ? Object.keys(remotesKept) : [...EMOTES, ...madeEmotes.map((e) => e.name)];
+    if (!options.length) pick.appendChild(Object.assign(document.createElement("option"), { value: "", textContent: "Teach it a button first" }));
+    for (const o of options) pick.appendChild(Object.assign(document.createElement("option"), { value: o, textContent: o }));
+    pick.value = card.value || options[0] || "";
+    if (pick.value !== (card.value || "")) set(pick.value);
+    pick.onchange = () => set(pick.value);
+    return pick;
+  }
+  if (["sleep", "wake", "home", ""].includes(card.do)) return Object.assign(document.createElement("span"), { className: "val" });
+  if (card.do === "lights") return lightsValue(card.value, set);
+  const box = Object.assign(document.createElement("input"), { type: card.do === "timer" ? "number" : "text", className: "val",
+    value: card.value || "", maxLength: 300,
+    placeholder: { ask: "What's on my calendar today?", timer: "Minutes", lights: "#ff8800, rainbow or off", script: "lamp-on.py" }[card.do] || "",
+    title: card.do === "script" ? "A file in ~/.flash/bot-scripts on this computer: .py, .sh, .js, .ps1 or anything it can run. Its last printed line shows on the robot." : "" });
+  if (card.do === "timer") { box.min = 1; box.max = 600; }
+  box.onchange = () => set(box.value.trim());
+  return box;
+}
+// A lights card: a colour picked from the picker, or rainbow, or off. Kept as "#rrggbb", "rainbow" or "off".
+function lightsValue(value, set) {
+  const box = Object.assign(document.createElement("div"), { className: "val light-val" });
+  const was = String(value || "").trim().toLowerCase();
+  const hex = /^#?[0-9a-f]{6}$/.test(was) ? "#" + was.replace("#", "") : "";
+  const colour = Object.assign(document.createElement("input"), { type: "color", value: hex || "#ff8800", title: "Pick its colour" });
+  colour.ariaLabel = "Light colour";
+  const rainbow = Object.assign(document.createElement("button"), { type: "button", textContent: "Rainbow" });
+  const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Off" });
+  const show = (v) => {
+    colour.classList.toggle("on", v.startsWith("#"));
+    rainbow.setAttribute("aria-pressed", String(v === "rainbow"));
+    off.setAttribute("aria-pressed", String(v === "off"));
+  };
+  // A card set before there was a picker, to a colour's name, keeps it until a new one is picked.
+  const now = hex || (["rainbow", "off"].includes(was) ? was : "");
+  if (!now && !was) set(colour.value);
+  show(now || (was ? "" : colour.value));
+  colour.oninput = () => { set(colour.value); show(colour.value); };
+  rainbow.onclick = () => { set("rainbow"); show("rainbow"); };
+  off.onclick = () => { set("off"); show("off"); };
+  box.append(colour, rainbow, off);
+  return box;
+}
+function showCards(lit) {
+  const list = $("#cards");
+  list.replaceChildren();
+  const uids = Object.keys(cardsKept);
+  if (!uids.length) {
+    list.appendChild(Object.assign(document.createElement("p"), { className: "note", style: "text-align:left;margin:0",
+      textContent: "No cards yet. Hold one to the top of its head." }));
+    return;
+  }
+  for (const uid of uids) {
+    const card = cardsKept[uid] || {};
+    const row = Object.assign(document.createElement("div"), { className: "rec" + (uid === lit ? " lit" : "") });
+    const name = Object.assign(document.createElement("input"), { type: "text", value: card.name || "", maxLength: 30, ariaLabel: "Card name" });
+    name.onchange = () => { cardsKept[uid] = { ...cardsKept[uid], name: name.value.trim() || "Card" }; saveRecords("cards", cardsKept); };
+    const does = document.createElement("select");
+    does.ariaLabel = "What it does";
+    for (const [v, label] of CARD_DOES) does.appendChild(Object.assign(document.createElement("option"), { value: v, textContent: label }));
+    does.value = card.do || "";
+    does.onchange = () => { cardsKept[uid] = { ...cardsKept[uid], do: does.value, value: "" }; saveRecords("cards", cardsKept); showCards(); };
+    const forget = Object.assign(document.createElement("button"), { type: "button", textContent: "Forget" });
+    forget.onclick = async () => {
+      if (!(await ask(`Forget ${card.name || "this card"}?`, "It stops doing anything when it's held to the robot. Holding it there again adds it back, with nothing set.", "Forget"))) return;
+      delete cardsKept[uid];
+      saveRecords("cards", cardsKept);
+      showCards();
+    };
+    row.append(name, does, cardValue(uid, card), forget,
+      Object.assign(document.createElement("div"), { className: "uid", textContent: uid + (card.kind ? ` · ${card.kind}` : "") }));
+    list.appendChild(row);
+  }
+}
+function showRemotes() {
+  const list = $("#remotes");
+  list.replaceChildren();
+  const names = Object.keys(remotesKept);
+  if (!names.length) {
+    list.appendChild(Object.assign(document.createElement("p"), { className: "note", style: "text-align:left;margin:0", textContent: "No buttons yet." }));
+  }
+  for (const name of names) {
+    const code = remotesKept[name] || {};
+    const row = Object.assign(document.createElement("div"), { className: "remote-row" });
+    const who = Object.assign(document.createElement("div"), { className: "who", textContent: name });
+    who.appendChild(Object.assign(document.createElement("div"), { className: "meta",
+      textContent: code.p ? `${code.p.replace(/_/g, " ")} remote` : "Recorded as it came" }));
+    const press = Object.assign(document.createElement("button"), { type: "button", textContent: "Press" });
+    press.onclick = () => signal("ir-send", { name });
+    const forget = Object.assign(document.createElement("button"), { type: "button", textContent: "Forget" });
+    forget.onclick = async () => {
+      if (!(await ask(`Forget "${name}"?`, "Cards and Flash can't press it any more until it's learned again.", "Forget"))) return;
+      delete remotesKept[name];
+      saveRecords("ir_codes", remotesKept);
+      showRemotes();
+      showCards();
+    };
+    row.append(who, press, forget);
+    list.appendChild(row);
+  }
+}
+let irLearning = "";
+$("#ir-learn").onclick = () => {
+  const name = $("#ir-name").value.trim();
+  if (!name) { $("#ir-name").focus(); return; }
+  if (irLearning) { signal("ir-cancel"); irDone(); return; }
+  irLearning = name;
+  $("#ir-learn").textContent = "Stop";
+  $("#ir-note").textContent = `Point the remote at the robot from close by and press "${name}" once.`;
+  signal("ir-learn", { name, seconds: 20 });
+  setTimeout(() => { if (irLearning === name) irDone("Nothing came back. Is the robot on, with its newest firmware?"); }, 26000);
+};
+function irDone(message) {
+  irLearning = "";
+  $("#ir-learn").textContent = "Learn";
+  if (message) Flash.toast(message);
+}
+function irHeard(d) {
+  if (!irLearning) return;
+  if (d.ok) { $("#ir-name").value = ""; irDone(`Learned "${d.name}".`); }
+  else irDone(`Didn't learn "${d.name}": ${d.why || "try again"}. Hold the remote close, pointed at the robot.`);
+}
+
+$("#greet-aloud").onchange = (e) => setting("greet_aloud", e.target.checked).catch((err) => Flash.toast(err.message));
+$("#volume").oninput = (e) => { $("#volume-n").textContent = e.target.value; };
+$("#volume").onchange = (e) => setting("volume", Number(e.target.value)).catch((err) => Flash.toast(err.message));
+
+// Names beside the boxes: who this computer's face finder knows, where it found them, on both views.
+let tagsAt = 0;
+function showTags(d) {
+  tagsAt = Date.now();
+  const w = d.w || 0, h = d.h || 0, boxes = d.faces || [], names = d.names || [];
+  for (const layer of document.querySelectorAll(".tags")) {
+    const want = $("#boxes").checked && w && h ? boxes.map((b, i) => [b, names[i]]).filter(([, n]) => n) : [];
+    while (layer.children.length > want.length) layer.lastChild.remove();
+    want.forEach(([b, name], i) => {
+      const tag = layer.children[i] || layer.appendChild(Object.assign(document.createElement("span"), { className: "tag" }));
+      const top = b[1] / h, below = top < .08;
+      tag.textContent = name + (name === d.owner ? " ★" : "");
+      tag.classList.toggle("below", below);
+      tag.style.left = `${(Math.max(0, b[0]) / w * 100).toFixed(2)}%`;
+      tag.style.top = `${((below ? b[3] : b[1]) / h * 100).toFixed(2)}%`;
+    });
+  }
+}
+setInterval(() => { if (tagsAt && Date.now() - tagsAt > 1200) { tagsAt = 0; showTags({}); } }, 500);
+
+$("#voice-out").onchange = (e) => setting("voice_out", e.target.checked).catch((err) => Flash.toast(err.message));
+
+// --- Your robots: each paired one, to rename or sign out ---------------------------
+
+const ago = (s) => {
+  const gone = Date.now() / 1000 - s;
+  if (gone < 60) return "just now";
+  if (gone < 3600) return `${Math.round(gone / 60)} min ago`;
+  if (gone < 86400) return `${Math.round(gone / 3600)} h ago`;
+  return new Date(s * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+};
+async function listRobots() {
+  const box = $("#robots");
+  if (box.querySelector("input")) return;  // not while a name is being typed
+  let found;
+  try { found = (await Flash.request("browsers")).browsers || []; } catch { return; }
+  const robots = found.filter((b) => b.paired && b.product === "robot").concat(await simRobots());
+  box.textContent = "";
+  if (!robots.length) { box.innerHTML = '<p class="note" style="text-align:left;margin:0">None paired yet. Pair one below.</p>'; return; }
+  for (const r of robots) {
+    const row = box.appendChild(Object.assign(document.createElement("div"), { className: "robot" }));
+    row.innerHTML = '<span class="dot"></span><span class="nm"><div></div><small></small></span><span class="acts"><button type="button">Rename</button><button type="button">Sign out</button></span>'
+      + '<span class="robot-opts"><label class="keep"><input type="checkbox" class="desk"> On my desk</label><label class="keep"><input type="checkbox" class="own"> Settings of its own</label></span>';
+    // On the desk: voice mode on this computer listens and answers through it, not one in another room.
+    const desk = row.querySelector(".desk");
+    desk.checked = !!r.desk;
+    desk.onchange = async () => {
+      try { await Flash.request("device-desk", r.id, { on: desk.checked }); } catch (e) { Flash.toast(e.message || "This Flash can't mark a desk robot yet: update Flash"); }
+      listRobots();
+    };
+    // Settings of its own: its eyes, voice, sleep, lights and head kept apart from the others' (a copy of the shared ones to start).
+    const own = row.querySelector(".own");
+    own.checked = !!ownOf(r.id);
+    own.onchange = async () => {
+      const robots = { ...(prefs.robots || {}) };
+      if (own.checked) {
+        const shared = (((await Flash.request("extensions")).extensions || []).find((e) => e.name === "bot") || {}).values || {};
+        robots[r.id] = Object.fromEntries(OWN_ABLE.filter((k) => k in shared).map((k) => [k, shared[k]]));
+      } else delete robots[r.id];
+      prefs = { ...prefs, robots };
+      await savePrefs();
+      if (r.id === chosenRobot) location.reload();
+    };
+    row.querySelector(".dot").classList.toggle("on", Date.now() / 1000 - r.seen < 90);
+    row.querySelector(".nm div").textContent = r.device;
+    row.querySelector(".nm small").textContent = r.sim
+      ? (r.seen ? `Running in Simulators, ${ago(r.seen)}` : "Runs while it's open in Simulators")
+      : `Last seen ${ago(r.seen)}` + (r.address ? ` · ${r.address}` : "");
+    const [rename, out] = row.querySelectorAll("button");
+    if (r.sim) {
+      // Simulated: renamed and removed in Simulators; not a device Flash knows, so never "on the desk".
+      row.querySelector(".desk").closest("label").remove();
+      rename.textContent = "Open in Simulators";
+      rename.onclick = () => Flash.openPanel(new URL("sim.html", location.href).pathname, "Simulators");
+      out.remove();
+      continue;
+    }
+    rename.onclick = () => renameRobot(r, row.querySelector(".nm div"));
+    out.onclick = async () => {
+      out.disabled = true;
+      // Signed out, it can't reach Flash until it is paired again (hold its screen 8 s to set it up).
+      try { await Flash.request("sign-out", r.id); Flash.toast(`${r.device} is signed out`); } catch (e) { Flash.toast(e.message || "Couldn't sign it out"); }
+      listRobots();
+    };
+  }
+}
+// Enter or leaving the box keeps the name, Esc puts it back, an empty one goes back to its own.
+function renameRobot(r, where) {
+  const box = Object.assign(document.createElement("input"), { type: "text", maxLength: 40, value: r.named ? r.device : "", placeholder: r.kind || r.device });
+  box.setAttribute("aria-label", "Name");
+  where.textContent = "";
+  where.appendChild(box);
+  box.focus();
+  box.select();
+  let done = false;
+  const finish = async (keep) => {
+    if (done) return;
+    done = true;
+    const to = box.value.trim();
+    box.onblur = null;
+    box.remove();
+    where.textContent = keep && to ? to : r.device;
+    if (keep && to !== (r.named ? r.device : "")) {
+      try { await Flash.request("device-rename", r.id, { to }); } catch (e) { Flash.toast(e.message || "Couldn't rename it"); }
+    }
+    listRobots();
+  };
+  box.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } };
+  box.onblur = () => finish(true);
+}
+Flash.on("browsers", listRobots);
+Flash.on("paired", listRobots);
+setInterval(listRobots, 30000);
+listRobots();
+
+// --- Its face, as it looks now ------------------------------------------------
+
+function frame() {
+  FlashBotFace.draw(ctx, mood.tick(now()));
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+$("#sim").onclick = () => Flash.openPanel(new URL("sim.html", location.href).pathname, "Simulators");
+
+// --- Eye colour ----------------------------------------------------------------
+
+const EYES = [["f5f4ef", "Classic"], ["3fa9ff", "Sky"], ["4fd1a5", "Mint"], ["d97757", "Flash"], ["9b7bff", "Violet"], ["ff7eb6", "Pink"], ["f2b64c", "Gold"], ["7a5230", "Hazel"]];
+let eyeColour = "f5f4ef";
+function drawSwatches() {
+  const box = $("#swatches");
+  box.innerHTML = "";
+  for (const [hex, name] of EYES) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "swatch", title: name });
+    b.style.setProperty("--c", "#" + hex);
+    b.setAttribute("aria-label", name);
+    b.setAttribute("aria-pressed", String(hex === eyeColour));
+    b.onclick = () => setEyeColour(hex);
+    box.appendChild(b);
+  }
+  const custom = Object.assign(document.createElement("input"), { type: "color", value: "#" + eyeColour, title: "Any colour" });
+  custom.onchange = () => setEyeColour(custom.value.slice(1));
+  box.appendChild(custom);
+}
+async function setEyeColour(hex) {
+  eyeColour = hex.toLowerCase();
+  FlashBotFace.setEyes(eyeColour);
+  drawSwatches();
+  try { await setting("eyes", eyeColour); } catch (e) { Flash.toast(e.message); }
+}
+(async () => {
+  try {
+    await findRobots();
+    const listed = (await Flash.request("extensions")).extensions || [];
+    const mine = listed.find((e) => e.name === "bot");
+    if (mine && mine.values) mine.values = valuesFor(mine.values);  // the picked robot's own over the shared
+    $("#keep").checked = !!(mine && mine.values && mine.values.asleep);
+    if (mine && mine.values) {
+      if (Number.isFinite(mine.values.home_yaw)) home.yaw = mine.values.home_yaw;
+      if (Number.isFinite(mine.values.home_pitch)) home.pitch = mine.values.home_pitch;
+      home.learn = mine.values.home_learn !== false;
+      $("#follow").checked = mine.values.follow === true;
+    }
+    homeShow();
+    for (const k of ["head_yaw", "head_level", "head_up"]) if (mine && mine.values && Number.isFinite(mine.values[k])) cal.saved[k] = mine.values[k];
+    cal.yaw = cal.saved.head_yaw;
+    cal.pitch = cal.saved.head_level;
+    $("#cal-yaw").value = cal.yaw;
+    $("#cal-pitch").value = cal.pitch;
+    $("#cal-yaw-n").textContent = cal.yaw;
+    $("#cal-pitch-n").textContent = cal.pitch;
+    calShow();
+    $("#voice-out").checked = !!(mine && mine.values && mine.values.voice_out);
+    $("#voice-in").checked = !!(mine && mine.values && mine.values.voice_in);
+    $("#greet-aloud").checked = !!(mine && mine.values && mine.values.greet_aloud);
+    showLimits(mine && mine.values && mine.values.prefs);
+    const lit = mine && mine.values && typeof mine.values.lights === "number" ? mine.values.lights : 40;
+    $("#lights").value = lit;
+    $("#lights-n").textContent = lit;
+    lightsOff = String((mine && mine.values && mine.values.lights_off) || "").split(",").filter(Boolean);
+    showReactions();
+    cardsKept = parsed(mine && mine.values && mine.values.cards);
+    remotesKept = parsed(mine && mine.values && mine.values.ir_codes);
+    showRemotes();
+    showCards();
+    const vol = mine && mine.values && typeof mine.values.volume === "number" ? mine.values.volume : 80;
+    $("#volume").value = vol;
+    $("#volume-n").textContent = vol;
+    const saved = mine && mine.values && mine.values.eyes;
+    if (saved && /^[0-9a-f]{6}$/i.test(saved)) eyeColour = saved.toLowerCase();
+    const dark = mine && mine.settings && mine.settings.find((s) => s.id === "screen_off");
+    if (dark) {
+      const pick = $("#screen-off");
+      for (const o of dark.options || []) pick.appendChild(Object.assign(document.createElement("option"), { value: o, textContent: o }));
+      pick.value = (mine.values && mine.values.screen_off) || dark.default;
+      pick.onchange = () => setting("screen_off", pick.value).catch((e) => Flash.toast(e.message));
+    }
+    $("#find-faces").checked = !(mine && mine.values && mine.values.find_faces === false);
+    showDeep(mine && mine.values && mine.values.deep_sleep);
+    const nightCam = mine && mine.settings && mine.settings.find((s) => s.id === "night_camera");
+    if (nightCam) {
+      const pick = $("#night-cam");
+      for (const o of nightCam.options || []) pick.appendChild(Object.assign(document.createElement("option"), { value: o, textContent: o }));
+      pick.value = (mine.values && mine.values.night_camera) || nightCam.default;
+      pick.onchange = () => setting("night_camera", pick.value).catch((e) => Flash.toast(e.message));
+    }
+    const wake = mine && mine.settings && mine.settings.find((s) => s.id === "wake_by");
+    if (wake) {
+      const pick = $("#wake-by");
+      for (const o of wake.options || []) pick.appendChild(Object.assign(document.createElement("option"), { value: o, textContent: o }));
+      pick.value = (mine.values && mine.values.wake_by) || wake.default;
+      pick.onchange = () => setting("wake_by", pick.value).catch((e) => Flash.toast(e.message));
+    }
+    const choice = mine && mine.settings && mine.settings.find((s) => s.id === "sleep");
+    if (choice) {
+      const pick = $("#sleep");
+      for (const o of choice.options || []) pick.appendChild(Object.assign(document.createElement("option"), { value: o, textContent: o }));
+      pick.value = (mine.values && mine.values.sleep) || choice.default;
+      pick.onchange = async () => {
+        try { await setting("sleep", pick.value); } catch (e) { Flash.toast(e.message); }
+      };
+    }
+  } catch (_) { /* the default, then */ }
+  FlashBotFace.setEyes(eyeColour);
+  drawSwatches();
+})();
+
+// --- Its firmware: built and written by the installer on this computer ------------------
+
+// One of its helpers on this computer (the face finder "eyes", the firmware "installer") didn't
+// answer: Flash says why, and the end of its log.
+async function helperTrouble(which) {
+  let found;
+  try {
+    found = (await Flash.request("extension-services", "bot")).services || [];
+  } catch (_) {
+    return { text: "This Flash can't run the robot's helpers on this computer. They need Flash's dev version: "
+      + "in a terminal, run the installer with --dev (from Flash's dev branch), then quit Flash and open it again." };
+  }
+  const one = found.find((s) => s.name === which);
+  if (!one) return { text: "This copy of Flash Bot is older than its helpers. Update it (flash update bot), then quit Flash and open it again." };
+  if (!one.started) return { text: "Flash hasn't started the robot's helpers. Quit Flash and open it again." };
+  if (!one.running) return { text: `The ${which === "eyes" ? "face finder" : "installer"} on this computer stopped`
+    + (one.stops > 1 ? ` (${one.stops} times)` : "") + ". The end of what it said is below.", log: one.log };
+  return { text: helperSilent(which, one.log || ""), log: one.log };
+}
+
+// Running, but nothing back: what its own log says about why, in words.
+function helperSilent(which, log) {
+  const lines = log.trim().split("\n").filter(Boolean), last = lines[lines.length - 1] || "";
+  const name = which === "eyes" ? "face finder" : "installer";
+  if (/Couldn't tell the Flash Bot page/.test(log))
+    return `The ${name} heard you and is working, but Flash won't let it report back here (its access is out of date). `
+      + "Quit Flash and open it again, then try once more.";
+  if (/Heard:/.test(last))
+    return `The ${name} heard you and has started, but hasn't said how it's going yet. Give it a moment; the steps show here as they come.`;
+  if (/Installing OpenCV/.test(last))
+    return "The face finder is still installing OpenCV (once, a few minutes). Try again when it's done.";
+  if (/Ready|waiting/i.test(last))
+    return `The ${name} is running and waiting, but your request never reached it. Usually that means it was started `
+      + "before Flash last restarted or updated and lost its line to Flash. Quit Flash and open it again, then try once more.";
+  if (/Can't hear/.test(last))
+    return `The ${name} can't reach Flash right now, so your request didn't get to it. Quit Flash and open it again.`;
+  return `The ${name} is running but didn't answer. Quit Flash and open it again, then try once more. What it last said is below.`;
+}
+
+let installing = false, installHeard = 0;
+function showInstall(d) {
+  installHeard = Date.now();
+  const working = d.state === "working";
+  installing = working;
+  $("#fw-install").disabled = $("#fw-wifi").disabled = working;
+  $("#fw-install").textContent = working && installHow === "cable" ? "Installing…" : "Install with a cable";
+  $("#fw-wifi").textContent = working && installHow === "wifi" ? "Updating…" : "Update over Wi-Fi";
+  $("#fw-step").textContent = d.step || "";
+  $("#fw-bar").hidden = !working && d.state !== "done";
+  const bar = $("#fw-bar");
+  bar.classList.toggle("busy", working && !(d.percent >= 0));
+  $("#fw-fill").style.width = d.state === "done" ? "100%" : d.percent >= 0 ? `${d.percent}%` : "";
+  const log = $("#fw-log");
+  if (d.line) {
+    log.hidden = false;
+    // A failure says its last lines at once; while working, one line at a time.
+    log.textContent = d.state === "failed" ? d.line : (log.textContent + "\n" + d.line).split("\n").slice(-40).join("\n").trim();
+    log.scrollTop = log.scrollHeight;
+  }
+  if (d.state === "done") Flash.toast(installHow === "wifi" ? "Updated. The robot is restarting into it." : "Firmware installed. The robot is restarting.");
+}
+let installHow = "cable";
+$("#fw-install").onclick = () => startInstall("cable");
+$("#fw-wifi").onclick = () => startInstall("wifi");
+function startInstall(how) {
+  installHow = how;
+  $("#fw-log").textContent = "";
+  $("#fw-log").hidden = true;
+  showInstall({ state: "working", step: "Starting" });
+  // The robot shows it's preparing an update straight away, before the computer has said anything.
+  if (how === "wifi") signal("firmware-asked", {});
+  const asked = Date.now();
+  signal("firmware-install", { ...(how === "wifi" ? { how } : {}), ...(chosenRobot ? { robot: chosenRobot } : {}) });
+  // Nothing back: the installer isn't running yet (Flash was opened before this update).
+  setTimeout(() => {
+    if (installHeard > asked + 200 || !installing) return;
+    helperTrouble("installer").then(({ text, log }) => showInstall({ state: "failed", step: text, line: log || "" }));
+  }, 15000);
+}
+
+// --- Faces it knows: kept by the face finder on this computer -----------------------
+
+// Learning a face from every side: a ring of eight (right, up and right, up, ...), each lit once it has that
+// side, an arrow in the middle pointing to the side to turn to next, and a dot that follows the head. More angles
+// adds an outer ring, for the bigger turns.
+const ENROL_SIDES = 8;
+(function drawRing() {
+  for (const r of [86, 104]) drawRingAt(r);
+})();
+function drawRingAt(r) {
+  const g = $("#enrol-ring"), gap = .16;
+  for (let i = 0; i < ENROL_SIDES; i++) {
+    const a0 = (i - .5) * 2 * Math.PI / ENROL_SIDES + gap, a1 = (i + .5) * 2 * Math.PI / ENROL_SIDES - gap;
+    // the person's up is up on the screen: y grows downward here
+    const p = (a) => `${(Math.cos(a) * r).toFixed(1)} ${(-Math.sin(a) * r).toFixed(1)}`;
+    const seg = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    seg.setAttribute("d", `M ${p(a0)} A ${r} ${r} 0 0 0 ${p(a1)}`);
+    seg.setAttribute("class", "seg");
+    g.appendChild(seg);
+  }
+}
+let enrolHeard = 0;
+let enrolStopping = false;
+$("#enrol-stop").onclick = () => { enrolStopping = true; $("#enrol-stop").disabled = true; $("#enrol-hint").textContent = "Stopping…"; signal("face-cancel"); };
+
+// A question with a yes, in a dialog of the page's own (never the browser's): resolves true for YES.
+function ask(title, text, yes) {
+  const d = $("#ask");
+  $("#ask-title").textContent = title;
+  $("#ask-text").textContent = text;
+  $("#ask-yes").textContent = yes;
+  return new Promise((done) => {
+    const finish = (v) => { d.close(); done(v); };
+    $("#ask-yes").onclick = () => finish(true);
+    $("#ask-no").onclick = () => finish(false);
+    d.oncancel = (e) => { e.preventDefault(); finish(false); };   // Escape
+    d.onclick = (e) => { if (e.target === d) finish(false); };       // outside it
+    d.showModal();
+    $("#ask-no").focus();
+  });
+}
+function showEnrol(d) {
+  enrolHeard = Date.now();
+  if (learningName && d.name === learningName) learnHeard = Date.now();
+  const box = $("#enrol");
+  if (d.done) { setTimeout(() => { if (Date.now() - enrolHeard > 1500) box.hidden = true; }, 1800); }
+  else box.hidden = false;
+  $("#enrol-stop").hidden = !!d.done;
+  if (d.done) enrolStopping = false;
+  $("#enrol-stop").disabled = enrolStopping;
+  const rings = d.rings || 1;
+  [...$("#enrol-ring").children].forEach((seg, i) => {
+    seg.style.display = i < rings * ENROL_SIDES ? "" : "none";
+    seg.classList.toggle("done", !!(d.filled || [])[i]);
+    seg.classList.toggle("next", d.target === i && !(d.filled || [])[i]);
+  });
+  const arrow = $("#enrol-arrow"), turning = d.target >= 0 && d.centre && !d.done && (d.step || "turn") === "turn";
+  arrow.style.opacity = turning ? 1 : 0;
+  if (turning) arrow.style.transform = `rotate(${-(d.target % ENROL_SIDES) * 360 / ENROL_SIDES}deg)` +
+    (d.target >= ENROL_SIDES ? " scale(1.25)" : "");
+  // Leaning in or back: the face's circle grows or shrinks to show which.
+  $(".enrol-face").setAttribute("r", d.step === "closer" ? 74 : d.step === "further" ? 48 : 62);
+  const [x, y] = d.at || [0, 0];
+  $("#enrol-dot").setAttribute("cx", (Math.max(-1.3, Math.min(1.3, x)) * 62).toFixed(1));
+  $("#enrol-dot").setAttribute("cy", (-Math.max(-1.3, Math.min(1.3, y)) * 62).toFixed(1));
+  $("#enrol-hint").textContent = d.done ? (d.stopped ? "Stopped." : "Got it.") : enrolStopping ? "Stopping…" : (d.hint || "");
+  if (learningName) $("#face-learn").textContent = `Learning… ${Math.round((d.progress || 0) * 100)}%`;
+}
+
+let faceSetupHeard = 0;
+function showFaceSetup(d) {
+  faceSetupHeard = Date.now();
+  const working = d.state === "working";
+  $("#face-setup").disabled = working;
+  $("#face-setup").textContent = working ? "Setting up…" : d.state === "failed" ? "Try again" : "Set up face recognition";
+  $("#face-setup-step").textContent = d.step || "";
+  $("#face-setup-bar").hidden = !working;
+  $("#face-setup-bar").classList.toggle("busy", working && !(d.percent >= 0));
+  $("#face-setup-fill").style.width = d.percent >= 0 ? `${d.percent}%` : "";
+  if (d.state === "done") $("#face-setup-row").hidden = true;
+  else if (working) $("#face-setup-row").hidden = false;
+  // Remember my face waiting for the download: its button says how far it has got.
+  if (learningName && working) $("#face-learn").textContent = d.percent >= 0 ? `Getting ready… ${d.percent}%` : "Getting ready…";
+  if (learningName && d.state === "done") $("#face-learn").textContent = "Look at it…";
+}
+$("#face-setup").onclick = () => {
+  const asked = Date.now();
+  showFaceSetup({ state: "working", step: "Starting" });
+  signal("face-setup?");
+  setTimeout(() => {
+    if (faceSetupHeard > asked + 200 || peopleHeard > asked) return;
+    if (!$("#find-faces").checked) { showFaceSetup({ state: "failed", step: "Turn on Find faces on this computer first." }); return; }
+    helperTrouble("eyes").then(({ text, log }) => {
+      showFaceSetup({ state: "failed", step: text });
+      $("#face-log").hidden = !log;
+      $("#face-log").textContent = log || "";
+    });
+  }, 15000);
+};
+
+let learningName = "", peopleHeard = 0, learnHeard = 0;
+function showPeople(d) {
+  peopleHeard = Date.now();
+  // Set up already: its button goes; not yet, it shows.
+  if (d.ready != null) $("#face-setup-row").hidden = !!d.ready;
+  const list = $("#people");
+  list.replaceChildren();
+  const people = d.people || [];
+  if (!people.length) list.appendChild(Object.assign(document.createElement("p"), { className: "note", style: "text-align:left;margin:0", textContent: "It doesn't know anyone's face yet." }));
+  for (const name of people) {
+    const row = document.createElement("div");
+    row.className = "person";
+    const who = Object.assign(document.createElement("div"), { className: "who", textContent: name });
+    if (name === d.owner) who.appendChild(Object.assign(document.createElement("span"), { className: "badge", textContent: "Owner" }));
+    const looks = (d.samples || {})[name] || 0;
+    who.appendChild(Object.assign(document.createElement("div"), { className: "meta",
+      textContent: `${looks} look${looks === 1 ? "" : "s"} of them` + ((d.seen || []).includes(name) ? " · in front of it now" : "") }));
+    row.appendChild(who);
+    const more = Object.assign(document.createElement("button"), { type: "button", textContent: "More angles",
+      title: "About a minute: two circles of your head, then leaning in and back. Adds to the looks it has, for surer recognition." });
+    more.disabled = !!learningName;
+    more.onclick = () => startLearning(name, name === d.owner, true);
+    row.appendChild(more);
+    if (name !== d.owner) {
+      const own = Object.assign(document.createElement("button"), { type: "button", textContent: "Make owner" });
+      own.onclick = () => signal("face-owner", { name });
+      row.appendChild(own);
+    }
+    const forget = Object.assign(document.createElement("button"), { type: "button", textContent: "Forget" });
+    forget.onclick = async () => {
+      if (await ask(`Forget ${name}'s face?`, `Everything it knows of ${name}'s face (${looks} look${looks === 1 ? "" : "s"}) is deleted from this computer. To have it know them again, they'd sit for Remember again.`, "Forget"))
+        signal("face-forget", { name });
+    };
+    row.appendChild(forget);
+    list.appendChild(row);
+  }
+  const learned = d.learned;
+  if (learningName && learned && learned.name === learningName && learned.status === "looking") learnHeard = Date.now();
+  if (learningName && learned && learned.name === learningName && learned.status !== "looking") {
+    Flash.toast(learned.status === "done" ? `It knows ${learningName}'s face${learned.more ? " better" : ""} now.`
+      : learned.status === "stopped" ? "Stopped. Nothing from that scan was kept."
+      : learned.status === "crowd" ? "More than one face was in front of it. Only you should be in front of it; try again."
+      : learned.status === "no face" ? "It couldn't see one face alone. Sit alone in front of it, looking at it, and try again."
+      : "This computer couldn't get the face recognition model. Try again later.");
+    learningName = "";
+    $("#face-learn").disabled = false;
+    $("#face-learn").textContent = "Remember my face";
+    for (const b of document.querySelectorAll("#people button")) b.disabled = false;
+  }
+}
+$("#find-faces").onchange = (e) => setting("find_faces", e.target.checked).catch((err) => Flash.toast(err.message));
+$("#face-learn").onclick = () => {
+  const name = $("#face-name").value.trim();
+  if (!name) { $("#face-name").focus(); return; }
+  startLearning(name, $("#face-owner").checked, false);
+};
+// MORE: the deeper pass (two circles, then leaning in and back), added to the looks it has of them.
+function startLearning(name, owner, more) {
+  learningName = name;
+  $("#face-learn").disabled = true;
+  $("#face-learn").textContent = "Look at it…";
+  for (const b of document.querySelectorAll("#people button")) b.disabled = true;
+  if (more) $("#enrol").scrollIntoView({ behavior: "smooth", block: "center" });
+  signal("face-learn", { name, owner, more });
+  // It heard (it's looking, or getting its model first): it is waited for, up to a few minutes. Nothing at all
+  // back after 20 seconds: why, and the button back.
+  const asked = Date.now();
+  const check = () => {
+    if (learningName !== name) return;
+    const heard = learnHeard > asked || faceSetupHeard > asked || enrolHeard > asked;
+    if (heard && Date.now() - asked < 300000) { setTimeout(check, 5000); return; }
+    learningName = "";
+    $("#face-learn").disabled = false;
+    $("#face-learn").textContent = "Remember my face";
+    for (const b of document.querySelectorAll("#people button")) b.disabled = false;
+    if (heard) Flash.toast("That took too long. Try again.");
+    else helperTrouble("eyes").then(({ text }) => Flash.toast(text));
+  };
+  setTimeout(check, 20000);
+}
+signal("face-people?");
+
+// --- Pairing ---------------------------------------------------------------
+
+let expires = 0;
+async function newCode() {
+  let made;
+  try { made = await Flash.request("device-pair", "bot"); } catch (error) { Flash.toast(error.message || "Couldn't make a code"); return; }
+  const list = made.addresses || [];
+  $("#addresses").innerHTML = "";
+  for (const a of list.length ? list : ["Turn on Flash on your network first: /web lan"]) $("#addresses").appendChild(Object.assign(document.createElement("div"), { textContent: a.replace(/^https?:\/\//, "") }));
+  $("#code").textContent = `${made.code.slice(0, 3)} ${made.code.slice(3)}`;
+  expires = made.expires * 1000;
+}
+setInterval(() => { const left = Math.max(0, Math.round((expires - Date.now()) / 1000)); $("#expires").textContent = expires ? (left ? `Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Expired") : ""; }, 1000);
+$("#newcode").onclick = newCode;
+newCode();
+</script>
+<dialog class="ask" id="ask" aria-labelledby="ask-title">
+  <h3 id="ask-title"></h3>
+  <p id="ask-text"></p>
+  <div class="acts"><button type="button" id="ask-no">Cancel</button><button type="button" id="ask-yes" class="danger"></button></div>
+</dialog>
+</body>
+</html>

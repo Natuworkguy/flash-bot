@@ -1,0 +1,913 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot simulator</title>
+<style>
+  :root {
+    --bg: #262624; --surface: #30302e; --border: rgba(222, 220, 209, 0.13);
+    --text: #f5f4ef; --text-2: #c3c0b6; --text-3: #8f8c84;
+    --accent: #d97757; --accent-text: #fff; --add: #62c073; --hover: rgba(255, 255, 255, 0.055);
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 var(--sans); }
+  main { max-width: 620px; margin: 0 auto; padding: 36px 20px 60px; }
+  h1 { font: 400 30px/1.2 var(--serif); margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font: 600 12px/1 var(--sans); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin: 34px 0 12px; }
+  p { margin: 0; color: var(--text-2); }
+  .lede { margin-bottom: 22px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+  button { font: inherit; font-size: 13px; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--text-3); }
+  button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+  button.primary { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+
+  /* The robot: a rounded head on a little base, turned by its servos. */
+  .stage { display: grid; place-items: center; padding: 28px 0 8px; perspective: 1100px; perspective-origin: 50% 30%; }
+  .bot { position: relative; width: 320px; display: grid; justify-items: center; }
+  /* Its head: a light grey cube, black glass on the front with the screen set in it, the camera and
+     sensors under the screen; a turret it turns on, and a dark grey base with two feet. */
+  .cube { --w: 260px; --d: 224px; position: relative; width: var(--w); height: var(--w); transform-style: preserve-3d; transform-origin: 50% 100% 0; }
+  .cube .face { position: absolute; left: 0; top: 0; width: var(--w); height: var(--w); border-radius: 26px; backface-visibility: hidden; }
+  .cube .front { transform: translateZ(calc(var(--d) / 2)); background: linear-gradient(160deg, #eceded, #d9dadb); padding: 11px; box-shadow: inset 0 -3px 0 rgba(0,0,0,.08); }
+  .cube .side { width: var(--d); left: calc((var(--w) - var(--d)) / 2); background: linear-gradient(90deg, #b9bbbe, #cfd0d3 60%, #c4c6c9); border-radius: 22px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+  .cube .side b { position: absolute; right: 16%; top: 18%; bottom: 18%; width: 22px; border-radius: 4px; background: #f3f3f2; display: grid; place-items: center; }
+  .cube .side b::after { content: "Flash Bot"; writing-mode: vertical-rl; font: 600 11px var(--sans); color: #2a2a2a; letter-spacing: .04em; }
+  .cube .side.left { transform: rotateY(-90deg) translateZ(calc(var(--w) / 2)); }
+  .cube .side.right { transform: rotateY(90deg) translateZ(calc(var(--w) / 2)); }
+  .cube .side i { position: absolute; top: 44%; width: 16px; height: 22px; border-radius: 6px; background: #b4b6b9; }
+  .cube .side i:nth-child(1) { left: 22%; } .cube .side i:nth-child(2) { left: 32%; } .cube .side i:nth-child(3) { left: 42%; }
+  .cube .top { height: var(--d); top: calc((var(--w) - var(--d)) / 2); transform: rotateX(90deg) translateZ(calc(var(--w) / 2)); background: #e4e5e6; border-radius: 22px; }
+  .glass { position: relative; height: 100%; border-radius: 18px; background: linear-gradient(150deg, #2a2a2b 0%, #0d0d0e 45%, #161617 100%); padding: 20px 18px 0; overflow: hidden; }
+  .glass::after { content: ""; position: absolute; inset: 0; background: linear-gradient(125deg, rgba(255,255,255,.10), rgba(255,255,255,0) 38%); pointer-events: none; }
+  .glass canvas { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 3px; background: #141413; }
+  .sensors { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 0; }
+  .sensors .dot { width: 4px; height: 4px; border-radius: 50%; background: #2e2e30; }
+  .sensors .cam { width: 15px; height: 15px; border-radius: 50%; border: 2px solid #b0603a; background: radial-gradient(circle at 40% 40%, #55606a, #0b0b0c 60%); }
+  .sensors .pair { display: flex; gap: 6px; }
+  .sensors .pair .dot { background: #3a4a52; }
+  .turner { display: grid; justify-items: center; position: relative; z-index: 2; transform-style: preserve-3d; transform-origin: 50% -55%; }
+  .turret { width: 170px; height: 34px; margin-top: -6px; border-radius: 10px 10px 50% 50% / 10px 10px 60% 60%; background: linear-gradient(180deg, #d6d7d9, #b9babd); position: relative; z-index: 1; box-shadow: 0 6px 10px rgba(0,0,0,.25); }
+  .plinth { width: 270px; height: 64px; margin-top: -10px; position: relative; background: linear-gradient(180deg, #6a6b6e, #4d4e51); clip-path: polygon(8% 0, 92% 0, 100% 22%, 100% 100%, 0 100%, 0 22%); border-radius: 6px; box-shadow: 0 10px 18px rgba(0,0,0,.35); }
+  .plinth::before { content: ""; position: absolute; left: 50%; top: 12px; bottom: 0; width: 6px; margin-left: -3px; background: #3c3d40; }
+  .plinth::after { content: ""; position: absolute; left: 50%; top: 4px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--accent); transform: translateX(var(--mark, 0px)); }
+  .plinth i { position: absolute; top: 14px; width: 12px; height: 7px; border-radius: 50%; background: #3a3b3e; }
+  .plinth i:first-child { left: 9%; } .plinth i:last-child { right: 9%; }
+  /* Its two servos, as on the robot: the body turns on a still plinth, the head tilts on top of it. */
+  /* Its 12 RGB lights: two rows of six along the left and right edges of the top of its head, front to back */
+  .cube .top .ledrow { position: absolute; top: 9%; bottom: 9%; width: 13px; padding: 7px 0; border-radius: 7px; display: flex; flex-direction: column;
+    align-items: center; justify-content: space-between; background: linear-gradient(90deg, rgba(255,255,255,.55), rgba(255,255,255,.25)); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+  .cube .top .ledrow.left { left: 9px; } .cube .top .ledrow.right { right: 9px; }
+  .cube .top .ledrow i { width: 8px; height: 8px; border-radius: 50%; background: #c9cacd; }
+  /* their light, thrown up and out from the two top edges */
+  .halo { position: absolute; left: -40px; right: -40px; top: -70px; height: 150px; pointer-events: none; opacity: 0; filter: blur(12px);
+    background: radial-gradient(ellipse 34% 46% at 22% 62%, var(--gl, transparent), transparent 72%), radial-gradient(ellipse 34% 46% at 78% 62%, var(--gr, transparent), transparent 72%); }
+  /* The touch panel along the top of its head */
+  .touchcap { position: absolute; left: 14%; right: 14%; top: -18px; height: 34px; z-index: 5; cursor: grab; touch-action: none; transform: translateZ(calc(var(--d) / 2 + 1px)); }
+  .touchcap::before { content: ""; position: absolute; left: 0; right: 0; top: 16px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.0); transition: background .2s; }
+  .touchcap:hover::before { background: rgba(255,255,255,.35); }
+  .touchcap.touched { cursor: grabbing; }
+  .touchcap.touched::before { background: radial-gradient(circle at 50% var(--at, 50%), #fff, rgba(255,255,255,.4) 60%); box-shadow: 0 0 10px rgba(255,255,255,.7); }
+  .touchcap .tip { position: absolute; left: 50%; top: -22px; transform: translateX(-50%); white-space: nowrap; font: 11px var(--sans); color: var(--text-3); opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .touchcap:hover .tip { opacity: 1; }
+  /* Its infrared light, seen as a phone camera sees it: a purple flicker */
+  .sensors .pair.ir .dot { background: #b58cff; box-shadow: 0 0 8px 2px rgba(181,140,255,.8); }
+  /* Cards to hold to its head, and its battery */
+  .tray { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+  .tray .nfc { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; }
+  .tray .nfc .chip { width: 22px; height: 15px; border-radius: 3px; background: linear-gradient(135deg, #e9e4da, #bfb8aa); position: relative; flex: none; }
+  .tray .nfc .chip::after { content: ""; position: absolute; inset: 3px 4px; border: 1.5px solid rgba(0,0,0,.35); border-radius: 50%; border-left-color: transparent; border-right-color: transparent; }
+  .tray .label { width: 100%; text-align: center; font-size: 12px; color: var(--text-3); margin: 0; }
+  .card-fly { position: absolute; left: 50%; top: -70px; width: 74px; height: 46px; margin-left: -37px; border-radius: 6px; z-index: 6; pointer-events: none;
+    background: linear-gradient(135deg, #f4f1ea, #d9d3c6); box-shadow: 0 8px 18px rgba(0,0,0,.35); animation: card-tap 1.1s ease-in-out forwards; }
+  @keyframes card-tap { 0% { transform: translateY(-40px) rotate(-8deg); opacity: 0; } 30% { transform: translateY(18px) rotate(-2deg); opacity: 1; }
+    70% { transform: translateY(18px) rotate(-2deg); opacity: 1; } 100% { transform: translateY(-50px) rotate(6deg); opacity: 0; } }
+  .view3d { width: 100%; height: 460px; display: none; }
+  .stage.has3d { display: block; padding: 0; perspective: none; }
+  .stage.has3d .view3d { display: block; }
+  .stage.has3d .bot { position: absolute; left: -9999px; top: 0; }  /* kept drawing its screen, out of sight */
+  .stage { user-select: none; -webkit-user-select: none; }
+  .power button { font-family: var(--sans); }
+  .power { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; font: 12px var(--mono); color: var(--text-3); }
+  .batt { width: 30px; height: 13px; border: 1.5px solid currentColor; border-radius: 3px; padding: 1.5px; position: relative; }
+  .batt::after { content: ""; position: absolute; right: -4px; top: 3px; width: 2px; height: 4px; background: currentColor; border-radius: 0 1px 1px 0; }
+  .batt i { display: block; height: 100%; border-radius: 1px; background: var(--add, #62c073); }
+  .batt.low i { background: #e5484d; }
+  .pose { display: flex; gap: 16px; justify-content: center; margin-top: 10px; font: 12px var(--mono); color: var(--text-3); }
+  .pose b { color: var(--text-2); font-weight: 500; }
+  .controls { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; max-width: 360px; margin: 12px auto 0; font-size: 12.5px; color: var(--text-3); }
+  .controls input[type=range] { width: 100%; accent-color: var(--accent); }
+  .state { margin-top: 12px; font-size: 12px; color: var(--text-3); text-align: center; min-height: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+  .note { font-size: 12px; color: var(--text-3); margin-top: 10px; text-align: center; }
+  video { display: none; }
+
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .swatch { width: 34px; height: 34px; border-radius: 50%; padding: 0; border: 2px solid var(--border); background: var(--c); position: relative; }
+  .swatch[aria-pressed="true"] { background: var(--c); border-color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 40%, transparent); }
+  .swatches input[type=color] { width: 34px; height: 34px; border: 2px dashed var(--border); border-radius: 50%; padding: 3px; background: none; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  .swatches input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  .swatches input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  .swatches input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+  .pair > div { background: var(--surface); padding: 16px 18px; min-width: 0; }
+  .label { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  .code { font: 500 32px/1.1 var(--mono); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+  .address { font: 500 15px/1.35 var(--mono); word-break: break-all; }
+  .steps { margin: 0; padding-left: 18px; color: var(--text-2); display: grid; gap: 8px; }
+  .steps b { color: var(--text); font-weight: 600; }
+  @media (max-width: 520px) { .pair { grid-template-columns: 1fr; } }
+  /* The hub: simulated robots down the side, the picked one running beside them. */
+  main { max-width: 900px; }
+  .hub { display: grid; grid-template-columns: 220px 1fr; gap: 18px; align-items: start; }
+  .sims { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 8px; display: grid; gap: 2px; }
+  .sims .sim { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: none; border-radius: 9px; padding: 8px 10px; }
+  .sims .sim:hover { background: var(--hover); }
+  .sims .sim[aria-current="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+  .sims .sim .ic { width: 26px; height: 22px; border-radius: 6px; background: #e9e4da; display: grid; place-items: center; flex: none; }
+  .sims .sim .ic i { width: 16px; height: 11px; border-radius: 3px; background: #141413; display: block; }
+  .sims .sim small { display: block; color: var(--text-3); font-size: 11.5px; }
+  .sims .add { margin: 6px 4px 4px; }
+  .sims .empty { color: var(--text-3); font-size: 12.5px; padding: 8px 10px; }
+  .running-head { display: flex; align-items: center; gap: 10px; }
+  .running-head h2 { margin: 0; flex: 1; }
+  .blank { text-align: center; padding: 60px 20px; color: var(--text-3); }
+  .blank p { margin-bottom: 14px; }
+  input[type=text] { font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; width: 100%; }
+  input[type=text]:focus { outline: none; border-color: var(--text-3); }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; z-index: 10; }
+  .modal[hidden] { display: none; }
+  .modal .box { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; width: min(360px, 92vw); display: grid; gap: 12px; }
+  .modal .box h3 { margin: 0; font: 600 15px/1.3 var(--sans); }
+  .modal .row { justify-content: flex-end; margin: 0; }
+  button.danger { background: #c4483e; border-color: transparent; color: #fff; }
+  .dark-screen canvas { filter: brightness(0); }
+  .deep .glass canvas { filter: brightness(0); }
+  @media (max-width: 680px) { .hub { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Simulators</h1>
+  <p class="lede">Simulated Flash Bots, each added here. One shows in Your robots as "(Simulated)" with its name, and does what the robot does, with this computer's mic and camera, while it runs here: Flash can use it like a real one.</p>
+
+  <div class="hub">
+  <aside class="sims" id="sims"></aside>
+  <section>
+  <div class="blank" id="blank" hidden><p>No simulated robots yet. Add one to try Flash Bot on screen.</p><button type="button" class="primary" id="add-first">Add a simulated robot</button></div>
+  <div id="running" hidden>
+  <div class="running-head"><h2 id="sim-name">Simulated robot</h2><button type="button" id="rename-sim">Rename</button><button type="button" id="remove-sim">Remove</button></div>
+  <div class="stage" id="stage">
+    <div class="view3d" id="view3d" title="Drag to look around it, double-click to look again from the front. Stroke the top of its head; touch its screen."></div>
+    <div class="bot">
+      <div class="turner" id="turner">
+        <div class="halo" id="halo"></div>
+        <div class="cube" id="head">
+          <div class="touchcap" id="touchcap"><span class="tip">Its touch panel: stroke away from you, toward you, or rest a hand</span></div>
+          <div class="face top"><div class="ledrow left" id="leds-l"></div><div class="ledrow right" id="leds-r"></div></div>
+          <div class="face side left"><i></i><i></i><i></i><b></b></div>
+          <div class="face side right"><i></i><i></i><i></i><b></b></div>
+          <div class="face front"><div class="glass"><canvas id="face" width="320" height="240"></canvas>
+            <div class="sensors"><span class="dot"></span><span class="cam"></span><span class="pair"><span class="dot"></span><span class="dot"></span></span><span class="dot"></span></div></div></div>
+        </div>
+      </div>
+      <div class="turret"></div>
+      <div class="plinth" id="plinth"><i></i><i></i></div>
+    </div>
+  </div>
+  <div class="state" id="state">Idle</div>
+  <div class="power" id="power"><span class="batt" id="batt"><i></i></span><span id="batt-n">100%</span><button type="button" id="plug">Plug in USB-C</button></div>
+  <div class="pose"><span>Turned <b id="yaw-n">0°</b></span><span>Tilted <b id="pitch-n">0°</b></span></div>
+  <div class="controls">
+    <label for="turn-r">Turn</label><input type="range" id="turn-r" min="-90" max="90" value="0"><button type="button" id="pose-free">Let go</button>
+    <label for="tilt-r">Tilt</label><input type="range" id="tilt-r" min="-20" max="45" value="0"><span></span>
+  </div>
+  <div class="row">
+    <button type="button" id="listen" aria-pressed="false">Listen for my wake word</button>
+    <button type="button" id="see" aria-pressed="false">Let it see me</button>
+  </div>
+  <div class="row">
+    <button type="button" id="wake">Wake it</button>
+    <button type="button" id="pat">Pat its head</button>
+    <button type="button" id="test">Test notification</button>
+    <button type="button" id="nap">Nap</button>
+  </div>
+  <div class="tray" id="tray"></div>
+  <p class="note" id="hint">Your mic and camera stay on this computer: they go only to Flash, like voice mode.</p>
+  <video id="cam" playsinline muted></video>
+  </div>
+  </section>
+  </div>
+
+  <div class="modal" id="name-modal" hidden><form class="box" id="name-form">
+    <h3 id="name-title">Add a simulated robot</h3>
+    <input type="text" id="name-input" maxlength="30" placeholder="Name, like Kitchen" autocomplete="off">
+    <div class="row"><button type="button" id="name-cancel">Cancel</button><button type="submit" class="primary" id="name-ok">Add</button></div>
+  </form></div>
+  <div class="modal" id="remove-modal" hidden><div class="box">
+    <h3>Remove this simulated robot?</h3>
+    <p>It goes from Your robots, with any settings of its own.</p>
+    <div class="row"><button type="button" id="remove-cancel">Cancel</button><button type="button" class="danger" id="remove-ok">Remove</button></div>
+  </div></div>
+
+</main>
+<script src="mood.js"></script>
+<script src="face.js"></script>
+<script src="/static/three/three.min.js"></script>
+<script src="simbody.js"></script>
+<script src="sim3d.js"></script>
+<script>
+"use strict";
+const Flash = parent.Flash;
+const $ = (s) => document.querySelector(s);
+const now = () => performance.now() / 1000;
+const store = Flash.storage("bot");
+const mood = new FlashBotMood.Mood(now());
+const ctx = $("#face").getContext("2d");
+// Its body, as the firmware runs the real one: lights, touch panel, cards, battery (simbody.js).
+const body = { lights: new SimBody.Lights(), off: [], eye: 0xf5f4ef, ringing: 0, deep: false, cards: {}, battery: new SimBody.Battery(), warned: false };
+const ledCells = [];
+for (const side of ["#leds-l", "#leds-r"]) for (let i = 0; i < 6; i++) ledCells.push($(side).appendChild(document.createElement("i")));
+// Each row is drawn back to front. The firmware's order: the left row front to back, then the right row back to front.
+const ledOrder = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11].map((k) => ledCells[k]);
+let titles = new Map();
+// --- The hub: simulated robots, each added by the user (kept in Flash Bot's "prefs" as sims) --------
+let sims = [];                       // [{id, name}]
+let simId = store.get("sim", "");    // the one running here
+let botChat = "";                    // its own chat with Flash
+const simOf = () => sims.find((s) => s.id === simId) || null;
+async function readPrefs() {
+  const mine = ((await Flash.request("extensions")).extensions || []).find((e) => e.name === "bot");
+  let prefs = {};
+  try { prefs = JSON.parse((mine && mine.values && mine.values.prefs) || "{}") || {}; } catch { prefs = {}; }
+  return { prefs, values: (mine && mine.values) || {} };
+}
+// Changed and saved from what Flash has now, so the Flash Bot page's own changes aren't lost.
+async function changePrefs(change) {
+  const { prefs } = await readPrefs();
+  const next = change(prefs) || prefs;
+  await Flash.request("extension-setting", "bot", { id: "prefs", value: JSON.stringify(next) });
+  return next;
+}
+function drawSims() {
+  const box = $("#sims");
+  box.replaceChildren();
+  if (!sims.length) box.appendChild(Object.assign(document.createElement("div"), { className: "empty", textContent: "None added yet." }));
+  for (const s of sims) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "sim" });
+    b.innerHTML = '<span class="ic"><i></i></span><span><span class="nm"></span><small>Simulated</small></span>';
+    b.querySelector(".nm").textContent = s.name;
+    b.setAttribute("aria-current", String(s.id === simId));
+    b.onclick = () => pickSim(s.id);
+    box.appendChild(b);
+  }
+  const add = Object.assign(document.createElement("button"), { type: "button", className: "add", textContent: "+ Add simulated robot" });
+  add.onclick = () => askName("add");
+  box.appendChild(add);
+  const running = simOf();
+  $("#blank").hidden = !!running;
+  $("#running").hidden = !running;
+  if (running) $("#sim-name").textContent = `(Simulated) ${running.name}`;
+}
+async function loadSims() {
+  try {
+    const { prefs, values } = await readPrefs();
+    sims = (prefs.sims || []).filter((s) => s && s.id);
+    if (!simOf()) simId = (sims[0] || {}).id || "";
+    // Its settings: the shared ones, with its own over them (Settings of its own, on the Flash Bot page).
+    applySettings({ ...values, ...((prefs.robots && prefs.robots[simId]) || {}) });
+    const own = (prefs.robots && prefs.robots[simId]) || {};
+    body.showAll = "show_all_work" in own ? !!own.show_all_work : !!prefs.show_all_work;
+    body.keyOnly = "key_only" in own ? !!own.key_only : !!prefs.key_only;
+  } catch { sims = []; simId = ""; }
+  botChat = simId ? store.get(`chat-${simId}`, "") : "";
+  if (simId !== loadSims.battFor) { loadSims.battFor = simId; loadBattery(); }
+  drawSims();
+  if (simId) sendStatus();
+}
+function pickSim(id) {
+  simId = id;
+  store.set("sim", id);
+  mood._to("idle", now());
+  loadSims();
+}
+// Adding or renaming: a name, asked in a box of its own.
+let naming = "";
+function askName(what) {
+  naming = what;
+  $("#name-title").textContent = what === "add" ? "Add a simulated robot" : "Rename this simulated robot";
+  $("#name-ok").textContent = what === "add" ? "Add" : "Rename";
+  $("#name-input").value = what === "add" ? "" : (simOf() || {}).name || "";
+  $("#name-modal").hidden = false;
+  $("#name-input").focus();
+}
+$("#name-cancel").onclick = () => { $("#name-modal").hidden = true; };
+$("#name-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $("#name-input").value.trim().replace(/\s+/g, " ").slice(0, 30) || "Flash Bot";
+  $("#name-modal").hidden = true;
+  try {
+    if (naming === "add") {
+      const id = "sim-" + Math.random().toString(16).slice(2, 10);
+      await changePrefs((p) => ({ ...p, sims: [...(p.sims || []), { id, name }] }));
+      simId = id;
+      store.set("sim", id);
+      Flash.toast(`(Simulated) ${name} is in Your robots now`);
+    } else {
+      await changePrefs((p) => ({ ...p, sims: (p.sims || []).map((s) => (s.id === simId ? { ...s, name } : s)) }));
+    }
+  } catch (err) { Flash.toast(err.message); }
+  loadSims();
+};
+$("#add-first").onclick = () => askName("add");
+$("#rename-sim").onclick = () => askName("rename");
+$("#remove-sim").onclick = () => { $("#remove-modal").hidden = false; };
+$("#remove-cancel").onclick = () => { $("#remove-modal").hidden = true; };
+$("#remove-ok").onclick = async () => {
+  $("#remove-modal").hidden = true;
+  const gone = simId;
+  try {
+    await changePrefs((p) => {
+      const robots = { ...(p.robots || {}) };
+      delete robots[gone];
+      return { ...p, sims: (p.sims || []).filter((s) => s.id !== gone), robots };
+    });
+  } catch (err) { Flash.toast(err.message); }
+  simId = "";
+  store.set("sim", "");
+  loadSims();
+};
+for (const m of document.querySelectorAll(".modal")) m.addEventListener("click", (e) => { if (e.target === m) m.hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const m of document.querySelectorAll(".modal")) m.hidden = true; });
+
+// How it is, for the Flash Bot page (its Right now), as a robot says.
+function sendStatus() {
+  if (!simId) return;
+  Flash.request("extension-signal", "bot", { signal: "status", data: {
+    sim: simId, state: body.deep ? "deep_sleep" : mood.state, up: Math.round(now()), wifi: 0, camera: eyes.on,
+    battery: Math.round(body.battery.level), charging: body.battery.charging, volts: body.battery.volts,
+  } }).catch(() => {});
+}
+setInterval(sendStatus, 20000);
+
+// What Flash and the Flash Bot page ask of a robot: this one, when meant for it (or for every robot).
+function onSignal(e) {
+  if (!simId || (e.to && e.to !== simId)) return;
+  // In deep sleep its chip is off: it hears nothing until its screen is touched.
+  if (body.deep) return;
+  const d = e.data || {}, t = now();
+  switch (e.signal) {
+    case "sleep": mood._to("sleep", t); break;
+    case "deep-sleep": deepSleep(); break;
+    case "screen-black": document.body.classList.add("dark-screen"); break;
+    case "lights": {
+      const mode = d.colour === "rainbow" ? "rainbow" : String(d.mode || "solid");
+      body.lights.show(SimBody.glowOf(mode), SimBody.rgbOf(d.colour, body.eye), Number(d.seconds) || 0, Number(d.speed) || 1, t);
+      break;
+    }
+    case "ir-send": blinkIr(); break;
+    case "script-ran": mood.status({ kind: d.ok ? "done" : "ping", title: d.card || "Card", text: String(d.said || (d.ok ? "Done." : "It didn't work.")).slice(0, 120) }, t); break;
+    case "wake": document.body.classList.remove("dark-screen"); mood.wake(t); break;
+    case "emote":
+      if (Array.isArray(d.steps)) { mood.play(d.steps, t); body.step = -1; }
+      else if (d.name) mood.emote(d.name, t, Number(d.seconds) || 0);
+      break;
+    case "say": if (d.text) { mood.heard(t); say(d.text); } break;
+    case "status?": sendStatus(); break;
+    case "focus": focusStart(Number(d.minutes ?? 25), Number(d.break ?? 5), t); break;
+    // This computer's face finder wants its pictures, as from a real robot's camera: posted to it on this computer.
+    case "track": if (d.on && d.port && d.key) startTracking(d.port, d.key); else stopTracking(); break;
+    case "faces": {
+      // Who the face finder sees: it looks at the first one, as the robot does.
+      const f = (d.faces || [])[0];
+      if (tracking.port && f && d.w && d.h) mood.sees({ x: -(((f[0] + f[2] / 2) / d.w) * 2 - 1), y: ((f[1] + f[3] / 2) / d.h) * 2 - 1 });
+      break;
+    }
+    // As far as it can reach, -1..1 each way: the robot turns about 90 degrees each side and tilts up to 45.
+    case "look": lookAt((Number(d.x) || 0) * 90, (Number(d.y) || 0) * (d.y > 0 ? 45 : 20), 4); break;
+    case "home": lookAt(0, 8, 3); break;
+    default: break;
+  }
+}
+// Its screen touched: lit again, and out of deep sleep (it starts up again, as the real one does).
+document.addEventListener("click", (e) => { if (e.target && e.target.id === "face") screenTouched(); });
+function screenTouched(x, y) {
+  document.body.classList.remove("dark-screen");
+  // a question from Flash on its screen: its buttons answer it
+  const said = x != null && mood.asking() ? FlashBotFace.answerAt(x, y) : "";
+  if (said) { answerAsk(said); return; }
+  if (body.deep) { body.deep = false; document.body.classList.remove("deep"); mood._to("waking", now()); mood.after = "idle"; sendStatus(); }
+}
+function deepSleep() {
+  body.deep = true; body.ringing = 0;
+  mood._to("sleep", now());
+  document.body.classList.add("deep");
+  if (ears.on) { stopEars(); $("#listen").setAttribute("aria-pressed", "false"); }
+  sendStatus();
+}
+function applySettings(values) {
+  if (values.eyes) { FlashBotFace.setEyes(values.eyes); body.eye = SimBody.rgbOf(values.eyes, body.eye); }
+  if (values.lights !== undefined) body.lights.brightness(values.lights);
+  body.off = String(values.lights_off || "").split(",").map((x) => x.trim()).filter(Boolean);
+  try { body.cards = JSON.parse(values.cards || "{}") || {}; } catch { body.cards = {}; }
+  drawTray();
+  const s = sleepSeconds(values.sleep);
+  if (s !== null) mood.sleepAfter = s;
+}
+
+// Flash's own look.
+(function borrowTheme() {
+  const from = getComputedStyle(parent.document.documentElement);
+  for (const name of ["--bg", "--surface", "--border", "--text", "--text-2", "--text-3", "--accent", "--accent-text", "--add", "--hover", "--sans", "--serif", "--mono"]) {
+    const value = from.getPropertyValue(name).trim();
+    if (value) document.documentElement.style.setProperty(name, value);
+  }
+})();
+
+// --- Drawing --------------------------------------------------------------
+
+const NAMES = { sleep: "Asleep", waking: "Waking up", idle: "Idle", listening: "Listening", thinking: "Thinking", speaking: "Talking", alert: "Showing you something", happy: "Happy" };
+function frame() {
+  const pose = mood.tick(now());
+  if (pose.state === "listening") pose.level = ears.phase === "listen" ? ears.level || 0 : 0;
+  bodyTick(pose, now());
+  FlashBotFace.draw(ctx, pose);
+  // The servos: yaw turns the head, pitch tips it up and down.
+  // Where it is told to look (Flash, the page, or the sliders) wins over the mood's own drift for a while.
+  const t = now();
+  const want = held && t < held.until ? held : pose.head;
+  const k = Math.min(1, (t - (frame.last || t)) * 5);
+  frame.last = t;
+  servo.yaw += (want.yaw - servo.yaw) * k;
+  servo.pitch += (want.pitch - servo.pitch) * k;
+  // The body turns on its plinth (the mark on it shows which way it faces); the head tilts on top.
+  // Each drawn flat with its own perspective, so the head, body and plinth never cut through each other.
+  $("#turner").style.transform = `perspective(900px) rotateY(${servo.yaw.toFixed(1)}deg)`;
+  $("#head").style.transform = `rotateX(${servo.pitch.toFixed(1)}deg)`;
+  $("#plinth").style.setProperty("--mark", `${(Math.sin(servo.yaw * Math.PI / 180) * 110).toFixed(1)}px`);
+  if (view) view.update({ yaw: servo.yaw, pitch: servo.pitch, leds: body.colours, dark: body.deep || document.body.classList.contains("dark-screen") });
+  $("#yaw-n").textContent = `${Math.round(servo.yaw)}°`;
+  $("#pitch-n").textContent = `${Math.round(servo.pitch)}°`;
+  if (!held || t >= held.until) { $("#turn-r").value = Math.round(servo.yaw); $("#tilt-r").value = Math.round(servo.pitch); }
+  $("#state").textContent = NAMES[pose.state] + (pose.busy ? ` · Flash is working in ${pose.busy} chat${pose.busy > 1 ? "s" : ""}` : "");
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// Its servos as they are now, easing toward where they're sent; and where it was told to look, if it was.
+const servo = { yaw: 0, pitch: 0 };
+let held = null;
+function lookAt(yaw, pitch, seconds) {
+  held = { yaw: Math.max(-90, Math.min(90, yaw)), pitch: Math.max(-20, Math.min(45, pitch)), until: now() + seconds };
+}
+$("#turn-r").oninput = () => lookAt(Number($("#turn-r").value), held ? held.pitch : servo.pitch, 3600);
+$("#tilt-r").oninput = () => lookAt(held ? held.yaw : servo.yaw, Number($("#tilt-r").value), 3600);
+$("#pose-free").onclick = () => { held = null; };
+
+// --- What Flash is doing -------------------------------------------------
+
+async function loadTitles() {
+  try {
+    const state = await (await fetch("/api/state?lite=1")).json();
+    titles = new Map((state.chats || []).map((c) => [c.id, c.title]));
+  } catch (_) { /* titles are a nicety */ }
+}
+loadTitles();
+
+Flash.on("*", (e) => {
+  const t = now();
+  if (e.type === "extension-signal" && e.name === "bot") onSignal(e);
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "prefs") loadSims();
+  if (!simId) return;  // none running: nothing for it to do
+  if (e.type === "chats") loadTitles();
+  // Private (the default), as the robot: work, questions and sparks from chats started elsewhere aren't shown.
+  const elsewhere = !body.showAll && e.chat !== botChat;
+  if (elsewhere && (e.type === "ping" || (["busy", "ask", "notify"].includes(e.type) && e.chat) || (e.type === "notify" && e.title === "Sparks"))) return;
+  if (e.type === "busy" && e.chat) mood.flashBusy(e.chat, titles.get(e.chat) || "", !!e.busy, e.chat === botChat, t);
+  if (e.type === "notify") mood.status({ kind: "notify", title: e.title || "Flash", text: e.text || "" }, t);
+  if (e.type === "ask") mood.status({ kind: "ask", title: body.keyOnly ? "Flash asks: tap your key" : "Flash asks", text: (e.question || "").split("\n")[0], askId: e.id || "" }, t);
+  if (e.type === "answered") mood.answered(e.id, t);
+  if (e.type === "ping") mood.status({ kind: "ping", title: `${e.name || "A spark"} mentioned you`, text: e.text || "" }, t);
+  if (e.type === "assistant" && e.chat === botChat && waitingReply) { waitingReply = false; say(e.text || ""); }
+});
+
+// --- Talking ---------------------------------------------------------------
+
+let waitingReply = false;
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `${path} failed`);
+  return data;
+}
+
+async function say(text) {
+  const plain = String(text).replace(/```[\s\S]*?```/g, "").replace(/[*_#>`]/g, "").trim();
+  if (!plain) { mood.spoke(now()); return; }
+  let audio;
+  try { audio = (await post("/api/voice/say", { text: plain.slice(0, 600) })).audio; } catch (e) { Flash.toast(e.message); mood.spoke(now()); return; }
+  const ac = new AudioContext();
+  const buf = await ac.decodeAudioData(Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer);
+  const src = ac.createBufferSource(), meter = ac.createAnalyser();
+  meter.fftSize = 512;
+  src.buffer = buf; src.connect(meter); meter.connect(ac.destination);
+  const data = new Uint8Array(meter.fftSize);
+  let playing = true;
+  const level = () => {
+    if (!playing) return;
+    meter.getByteTimeDomainData(data);
+    let peak = 0; for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+    mood.speaking(Math.min(1, peak / 50), now());
+    requestAnimationFrame(level);
+  };
+  src.onended = () => {
+    playing = false; ac.close(); mood.spoke(now());
+    // Voice mode: after its smile it listens for your next words, no wake word needed.
+    if (mood.voice && ears.on) setTimeout(() => { if (mood.voice) listenNow(); }, 1800);
+  };
+  src.start(); level();
+}
+
+async function ask(text) {
+  mood.heard(now());
+  try {
+    const sent = await post("/api/send", { chat: botChat, text, voice: true });
+    if (sent.chat && sent.chat !== botChat) { botChat = sent.chat; store.set(`chat-${simId}`, botChat); }
+    waitingReply = true;
+  } catch (e) { Flash.toast(e.message); mood.gaveUp(now()); }
+}
+
+// --- Its ears: your wake word, then what you say -----------------------------
+
+const ears = { on: false, ctx: null, stream: null, parts: [], wakeId: "", phase: "wake", heard: [], quiet: 0, spoke: false, started: 0 };
+const RATE = 16000;
+const b64 = (int16) => { let s = ""; const u8 = new Uint8Array(int16.buffer); for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+function downsample(f32, from) {
+  const ratio = from / RATE, out = new Int16Array(Math.floor(f32.length / ratio));
+  for (let i = 0; i < out.length; i++) out[i] = Math.max(-1, Math.min(1, f32[Math.floor(i * ratio)])) * 0x7fff;
+  return out;
+}
+function join(parts) { const all = new Int16Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } return all; }
+
+async function startEars() {
+  try { ears.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+  catch (_) { Flash.toast("Flash Bot couldn't use the microphone"); return false; }
+  ears.ctx = new AudioContext();
+  const src = ears.ctx.createMediaStreamSource(ears.stream), tap = ears.ctx.createScriptProcessor(4096, 1, 1), hush = ears.ctx.createGain();
+  hush.gain.value = 0; src.connect(tap); tap.connect(hush); hush.connect(ears.ctx.destination);
+  ears.wakeId = Math.random().toString(36).slice(2, 10);
+  tap.onaudioprocess = (e) => {
+    if (mood.state === "speaking") return;   // half duplex, like the robot
+    const pcm = downsample(e.inputBuffer.getChannelData(0), ears.ctx.sampleRate);
+    if (ears.phase === "wake") { ears.parts.push(pcm); return; }
+    // Listening: until a second of quiet after you spoke, or 8 seconds.
+    let peak = 0; for (let i = 0; i < pcm.length; i += 8) peak = Math.max(peak, Math.abs(pcm[i]));
+    ears.heard.push(pcm);
+    ears.level = Math.min(1, peak / 8000);
+    if (peak > 1800) { ears.spoke = true; ears.quiet = 0; } else ears.quiet += pcm.length / RATE;
+    if ((ears.spoke && ears.quiet > 1.0) || now() - ears.started > 8) finishListening();
+  };
+  ears.timer = setInterval(sendWake, 500);
+  ears.on = true;
+  return true;
+}
+function stopEars() {
+  clearInterval(ears.timer);
+  if (ears.stream) ears.stream.getTracks().forEach((t) => t.stop());
+  if (ears.ctx) ears.ctx.close();
+  Object.assign(ears, { on: false, ctx: null, stream: null, parts: [], phase: "wake" });
+}
+async function sendWake() {
+  if (ears.phase !== "wake" || !ears.parts.length || ears.sending) return;
+  const pcm = join(ears.parts); ears.parts = [];
+  ears.sending = true;
+  try {
+    const r = await post("/api/voice/wake", { id: ears.wakeId, data: b64(pcm) });
+    if (r.woke) heardWakeWord();
+  } catch (e) { /* the listening model may not be there yet: said once */ if (!ears.warned) { ears.warned = true; Flash.toast(e.message); } }
+  ears.sending = false;
+}
+function listenNow(first = false) { Object.assign(ears, { phase: "listen", heard: [], quiet: 0, spoke: false, started: now(), first }); }
+function heardWakeWord() {
+  mood.wake(now());
+  // Listening at once, and showing it. The first words after the wake word: "never mind" there
+  // sends it back to waiting, with nothing sent to Flash.
+  listenNow(true);
+}
+async function finishListening() {
+  if (ears.phase !== "listen") return;
+  ears.phase = "wake";
+  post("/api/voice/wake", { id: ears.wakeId, data: "", end: true }).catch(() => {});
+  ears.wakeId = Math.random().toString(36).slice(2, 10);
+  if (!ears.spoke) { mood.gaveUp(now()); return; }
+  try {
+    const r = await post("/api/voice/hear", { data: b64(join(ears.heard)), first: !!ears.first });
+    // "Voice off" ends voice mode; first, "never mind" quietly ends it; anything else goes to Flash.
+    if (r.exit && ears.first) mood.dismissed(now());
+    else if (r.exit) mood.voiceOff(now());
+    else if (r.text && r.text.trim()) ask(r.text.trim()); else mood.gaveUp(now());
+  } catch (e) { Flash.toast(e.message); mood.gaveUp(now()); }
+}
+
+// --- Its eyes: where your face is ----------------------------------------------
+
+// The robot's way, here too: skin-coloured pixels in a small picture, and
+// their middle is where you are. Cheap enough for the robot's chip.
+const eyes = { on: false, stream: null, canvas: document.createElement("canvas") };
+function findFace(img, w, h) {
+  let n = 0, sx = 0, sy = 0;
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+    const i = (y * w + x) * 4, r = img[i], g = img[i + 1], b = img[i + 2];
+    const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+    if (cr > 135 && cr < 175 && cb > 85 && cb < 130 && r > 60) { n++; sx += x; sy += y; }
+  }
+  if (n < (w * h) / 4 * 0.02) return null;
+  // Mirrored, as the robot's camera faces you.
+  return { x: -((sx / n) / w * 2 - 1), y: (sy / n) / h * 2 - 1 };
+}
+async function startEyes() {
+  try { eyes.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } }); }
+  catch (_) { Flash.toast("Flash Bot couldn't use the camera"); return false; }
+  const video = $("#cam"); video.srcObject = eyes.stream; await video.play();
+  eyes.canvas.width = 80; eyes.canvas.height = 60;
+  const c = eyes.canvas.getContext("2d", { willReadFrequently: true });
+  eyes.timer = setInterval(() => { c.drawImage(video, 0, 0, 80, 60); mood.sees(findFace(c.getImageData(0, 0, 80, 60).data, 80, 60)); }, 120);
+  eyes.on = true;
+  return true;
+}
+// Its camera's pictures for the face finder on this computer (Faces it knows, Face ID), while it asks for them.
+const tracking = { port: 0, key: "", timer: 0, asked: 0, busy: false, canvas: document.createElement("canvas") };
+async function startTracking(port, key) {
+  tracking.asked = Date.now();
+  if (tracking.port === port && tracking.key === key && tracking.timer) return;
+  stopTracking();
+  if (!eyes.on && !(await startEyes())) return;
+  $("#see").setAttribute("aria-pressed", "true");
+  Object.assign(tracking, { port, key });
+  tracking.canvas.width = 320; tracking.canvas.height = 240;
+  const c = tracking.canvas.getContext("2d");
+  tracking.timer = setInterval(() => {
+    // Not asked again for a while: the face finder stopped.
+    if (Date.now() - tracking.asked > 25000 || !eyes.on) { stopTracking(); return; }
+    if (tracking.busy) return;
+    tracking.busy = true;
+    c.drawImage($("#cam"), 0, 0, 320, 240);
+    tracking.canvas.toBlob((jpeg) => {
+      if (!jpeg || !tracking.port) { tracking.busy = false; return; }
+      fetch(`http://127.0.0.1:${tracking.port}/frame?k=${encodeURIComponent(tracking.key)}`, { method: "POST", body: jpeg, headers: { "Content-Type": "image/jpeg" } })
+        .catch(() => {}).finally(() => { tracking.busy = false; });
+    }, "image/jpeg", 0.75);
+  }, 200);
+}
+function stopTracking() { clearInterval(tracking.timer); Object.assign(tracking, { port: 0, key: "", timer: 0, busy: false }); }
+function stopEyes() { clearInterval(eyes.timer); if (eyes.stream) eyes.stream.getTracks().forEach((t) => t.stop()); eyes.on = false; mood.sees(null); }
+
+// --- Buttons -----------------------------------------------------------------
+
+$("#listen").onclick = async (e) => { const b = e.currentTarget; if (ears.on) stopEars(); else await startEars(); b.setAttribute("aria-pressed", String(ears.on)); store.set("listen", ears.on); };
+$("#see").onclick = async (e) => { const b = e.currentTarget; if (eyes.on) stopEyes(); else await startEyes(); b.setAttribute("aria-pressed", String(eyes.on)); };
+$("#wake").onclick = () => (ears.on ? heardWakeWord() : mood.wake(now()));
+$("#pat").onclick = () => touched("tap");
+$("#nap").onclick = () => { mood._to("sleep", now()); };
+$("#test").onclick = () => mood.status({ kind: "notify", title: "Reminder", text: "Stand up and stretch, you've been coding for two hours." }, now());
+
+// --- Its body ---------------------------------------------------------------------
+
+// In 3D where it can be (three.js, from Flash): the robot as it looks, its screen and lights live on it.
+let view = null;
+try {
+  if (window.Sim3D && Sim3D.supported()) {
+    view = Sim3D.create($("#view3d"), $("#face"), { touch: (how) => touched(how), screen: (x, y) => screenTouched(x, y) });
+    $("#stage").classList.add("has3d");
+  }
+} catch (err) { console.error(err); view = null; }
+// Without 3D its screen is the flat picture: a click on it is a touch there.
+$("#face").addEventListener("click", (e) => {
+  if (view) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  screenTouched(((e.clientX - r.left) / r.width) * FlashBotFace.W, ((e.clientY - r.top) / r.height) * FlashBotFace.H);
+});
+
+// A focus session, as on the robot: its lights a bar running down, Flash's news held back until it's over,
+// then a short break, its bar green, filling.
+const focus = { from: 0, until: 0, breakUntil: 0, breakLength: 0 };
+function focusStart(minutes, breakMinutes, t) {
+  if (!(minutes > 0)) { focus.until = focus.breakUntil = 0; mood.setFocus(false); return; }
+  Object.assign(focus, { from: t, until: t + Math.min(240, Math.max(1, minutes)) * 60, breakLength: Math.min(60, Math.max(0, breakMinutes || 0)) * 60, breakUntil: 0 });
+  mood.setFocus(true);
+  mood.status({ kind: "status", title: "Focus", text: `${Math.round(minutes)} minutes. I'll hold your messages till then.`, through: true }, t);
+  mood.emote("nod", t);
+}
+function focusTick(t) {
+  if (focus.until && t >= focus.until) {
+    focus.until = 0; mood.setFocus(false);
+    mood.status({ kind: "done", title: "Focus done", text: focus.breakLength ? `Take ${Math.round(focus.breakLength / 60)} minutes.` : "Nice work." }, t);
+    mood.emote("happy", t);
+    body.lights.show("rainbow", 0, 3, 1, t);
+    if (focus.breakLength) focus.breakUntil = t + focus.breakLength;
+  } else if (focus.breakUntil && t >= focus.breakUntil) {
+    focus.breakUntil = 0;
+    mood.status({ kind: "notify", title: "Break's over", text: "Ready when you are." }, t);
+  }
+}
+
+// Each frame: its lights from its mood (or what was asked for), and its battery.
+function bodyTick(pose, t) {
+  focusTick(t);
+  // An emote of Flash's: as each step starts, its lights (for that step) and its beep.
+  const k = mood.playing(t);
+  if (k !== body.step) {
+    body.step = k;
+    const st = k >= 0 ? mood.custom[k] : null;
+    if (st && st.lights) {
+      const mode = st.lights === "rainbow" ? "rainbow" : st.lights === "off" ? "off" : (st.light_mode || "solid");
+      body.lights.show(mode, SimBody.rgbOf(st.lights, body.eye), st.seconds, Number(st.light_speed) || 1, t);
+    }
+    if (st && st.beep) SimBody.tune([[1760, 0.08]]);
+  }
+  const m = SimBody.moodLights(pose, body.eye, body.off, body.ringing > 0);
+  if (focus.until && !body.ringing && !["listening", "speaking", "thinking"].includes(pose.state)) {
+    m.glow = "progress"; m.colour = 0xf2b64c; body.lights.progress((focus.until - t) / (focus.until - focus.from));
+  } else if (focus.breakUntil && !body.ringing) {
+    m.glow = "progress"; m.colour = 0x62c073; body.lights.progress(1 - (focus.breakUntil - t) / Math.max(1, focus.breakLength));
+  }
+  body.lights.mood(m.glow, m.colour);
+  const colours = body.deep ? Array.from({ length: SimBody.LEDS }, () => [0, 0, 0]) : body.lights.tick(t);
+  SimBody.drawLights(ledOrder, $("#halo"), colours);
+  body.colours = colours;
+  if (!simId) return;
+  const level = body.battery.tick(t, body.deep || pose.state === "sleep");
+  if (!(t - (bodyTick.shown || 0) < 1)) { bodyTick.shown = t; showBattery(); }
+  // As the firmware: a warning at 15%, deep sleep at 3% to keep the cell from running flat.
+  if (!body.battery.charging && level <= 15 && !body.warned && !body.deep) {
+    body.warned = true;
+    SimBody.tune(SimBody.TUNES.low);
+    mood.status({ kind: "warn", title: "Battery low", text: `${Math.round(level)}% left: plug it in.` }, t);
+  }
+  if (body.battery.charging || level > 20) body.warned = false;
+  if (!body.battery.charging && level <= 3 && !body.deep) deepSleep();
+}
+function showBattery() {
+  const b = body.battery, n = Math.round(b.level);
+  $("#batt i").style.width = `${Math.max(4, n)}%`;
+  $("#batt").classList.toggle("low", n <= 15 && !b.charging);
+  $("#batt-n").textContent = `${n}%${b.charging ? " charging" : ""}`;
+  $("#plug").textContent = b.charging ? "Unplug" : "Plug in USB-C";
+  if (simId) store.set(`battery-${simId}`, { level: +b.level.toFixed(2), charging: b.charging });
+}
+$("#plug").onclick = () => { body.battery.charging = !body.battery.charging; showBattery(); sendStatus(); };
+function loadBattery() {
+  const kept = simId ? store.get(`battery-${simId}`, null) : null;
+  body.battery = new SimBody.Battery(kept ? Number(kept.level) || 100 : 100, !!(kept && kept.charging));
+  showBattery();
+}
+
+// The touch panel on top of its head, as the firmware answers it.
+const lit = (reaction) => !body.off.includes(reaction);
+// Flash's question answered here: on its screen, or by stroking its head (forward yes, back no). It nods or
+// shakes its head, and its lights say which. Sent as the page sends it: this page is Flash's own.
+function answerAsk(yes, byKey = false) {
+  const id = mood.asking(), t = now();
+  if (!id) return;
+  if (yes === "y" && body.keyOnly && !byKey) {
+    // Only its key card says yes: a shake, amber lights, and the question stays.
+    mood.emote("shake", t, 0.8);
+    body.lights.show("flash", 0xf2b64c, 0.9, 1, t);
+    return;
+  }
+  fetch("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+    body: JSON.stringify({ id, answer: yes === "y" ? "y" : "n", why: yes === "y" ? "" : "Said no on the robot." }) })
+    .then((r) => { if (!r.ok) Flash.toast("Flash didn't take that answer"); }).catch(() => Flash.toast("Couldn't reach Flash"));
+  mood.answered(id, t);
+  mood.emote(yes === "y" ? "nod" : "shake", t);
+  body.lights.show("flash", yes === "y" ? 0x62c073 : 0xe5484d, 0.9, 1, t);
+}
+function touched(how) {
+  if (body.deep) return;
+  const t = now();
+  if (mood.asking() && (how === "forward" || how === "back")) { answerAsk(how === "forward" ? "y" : "n"); return; }
+  document.body.classList.remove("dark-screen");
+  if (how === "forward") { mood.emote("love", t); if (lit("petting")) body.lights.show("sweep", 0xff9a6b, 2.5, 1, t); }
+  else if (how === "back") { mood.emote("angry", t, 1.6); if (lit("petting")) body.lights.show("flash", 0xff5a3c, 0.8, 1, t); }
+  else if (how === "hold") { mood.emote("happy", t); if (lit("petting")) body.lights.show("breathe", 0xffc48a, 3, 1, t); }
+  else if (body.ringing) stopRinging();
+  else if (["sleep", "idle", "happy"].includes(mood.state)) mood.touch(t);
+}
+SimBody.touchPanel($("#touchcap"), touched);
+
+// Its infrared light, sending a remote's button.
+function blinkIr() {
+  if (view) view.ir(450);
+  const ir = document.querySelector(".sensors .pair");
+  ir.classList.add("ir");
+  setTimeout(() => ir.classList.remove("ir"), 450);
+}
+
+// Timers from its cards: ringing until its head is tapped, or a minute.
+function ring(name) {
+  body.ringing = now();
+  mood.status({ kind: "alarm", title: name, text: "Time's up. Tap its head to stop it." }, now());
+  const beep = () => {
+    if (!body.ringing || now() - body.ringing > 60) { body.ringing = 0; return; }
+    SimBody.tune(SimBody.TUNES.alarm);
+    setTimeout(beep, 1600);
+  };
+  beep();
+}
+function stopRinging() { body.ringing = 0; }
+
+// NFC cards: the ones it knows (from Flash Bot's "cards"), and a new one, to hold to its head.
+function drawTray() {
+  const tray = $("#tray");
+  tray.replaceChildren(Object.assign(document.createElement("p"), { className: "label", textContent: "Hold a card to the top of its head" }));
+  for (const [uid, card] of Object.entries(body.cards)) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "nfc", title: `${uid}` });
+    b.innerHTML = '<span class="chip"></span><span></span>';
+    b.lastChild.textContent = (card && card.name) || "Card";
+    b.onclick = () => tapCard(uid);
+    tray.appendChild(b);
+  }
+  const fresh = Object.assign(document.createElement("button"), { type: "button", className: "nfc" });
+  fresh.innerHTML = '<span class="chip"></span><span>A new card</span>';
+  fresh.onclick = () => tapCard(Array.from({ length: 7 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, "0")).join("").toUpperCase());
+  tray.appendChild(fresh);
+}
+async function tapCard(uid) {
+  if (body.deep) return;
+  const t = now();
+  if (view) view.cardTap();
+  else {
+    const fly = Object.assign(document.createElement("div"), { className: "card-fly" });
+    document.querySelector(".bot").appendChild(fly);
+    setTimeout(() => fly.remove(), 1200);
+  }
+  await new Promise((r) => setTimeout(r, 350));   // as it reaches the reader
+  SimBody.tune(SimBody.TUNES.card);
+  if (lit("cards")) body.lights.show("spin", 0x8fb4ff, 0.8, 1, t);
+  document.body.classList.remove("dark-screen");
+  const tap = { uid, kind: "NTAG215", sim: simId };
+  let card = body.cards[uid];
+  if (!card) {
+    // New: remembered, for what it does to be chosen on the Flash Bot page.
+    card = { name: `Card ${Object.keys(body.cards).length + 1}`, do: "", value: "" };
+    body.cards[uid] = card;
+    try {
+      const { values } = await readPrefs();
+      let all = {};
+      try { all = JSON.parse(values.cards || "{}") || {}; } catch { all = {}; }
+      if (!all[uid]) all[uid] = card;
+      await Flash.request("extension-setting", "bot", { id: "cards", value: JSON.stringify(all) });
+    } catch (err) { Flash.toast(err.message); }
+    mood.status({ kind: "ping", title: "A new card", text: `Choose what it does on the Flash Bot page: it's "${card.name}".` }, t);
+    Flash.request("extension-signal", "bot", { signal: "nfc-tap", data: { ...tap, name: card.name, new: true } }).catch(() => {});
+    drawTray();
+    return;
+  }
+  const name = card.name || "Card", what = card.do || "", value = String(card.value || "");
+  Flash.request("extension-signal", "bot", { signal: "nfc-tap", data: { ...tap, name } }).catch(() => {});
+  if (what === "key") {
+    // A key card: allows the question Flash is waiting on.
+    if (mood.asking()) answerAsk("y", true);
+    else mood.status({ kind: "status", title: name, text: "Nothing is waiting for your key." }, t);
+  } else if (what === "ask" && value) { mood.status({ kind: "status", title: name, text: value }, t); ask(value); }
+  else if (what === "timer" && Number(value) > 0) {
+    const mins = Number(value);
+    mood.status({ kind: "alarm", title: name, text: `Timer for ${mins} minute${mins === 1 ? "" : "s"}.` }, t);
+    setTimeout(() => ring(name), mins * 60000);
+  } else if (what === "remote") { blinkIr(); mood.status({ kind: "done", title: name, text: `Pressed "${value}".` }, t); }
+  else if (what === "lights") {
+    if (value === "off") body.lights.show("off", 0, 0, 1, t);
+    else body.lights.show(value === "rainbow" ? "rainbow" : "solid", SimBody.rgbOf(value, body.eye), 0, 1, t);
+  } else if (what === "sleep") mood._to("sleep", t);
+  else if (what === "deep_sleep") deepSleep();
+  else if (what === "wake") { mood.wake(t); if (ears.on) listenNow(); }
+  else if (what === "home") lookAt(0, 8, 3);
+  else if (what === "emote" && value) mood.emote(value, t);
+  else if (what === "script" && value) mood.status({ kind: "status", title: name, text: `Running ${value}...` }, t);
+  else mood.status({ kind: "ping", title: name, text: "Nothing set for this card yet: choose on the Flash Bot page." }, t);
+}
+
+// --- Its settings: the shared ones (or its own), changing here as they are picked ---
+loadSims();
+Flash.on("*", (e) => {
+  if (e.type !== "extension-setting" || e.name !== "bot") return;
+  if (["eyes", "lights", "lights_off", "cards"].includes(e.id)) loadSims();  // its own settings over the shared, as the robot
+  if (e.id === "sleep") { const s = sleepSeconds(e.value); if (s !== null) mood.sleepAfter = s; }
+});
+// "5 minutes", "1 hour", "Never": in seconds, 0 for never, null if it isn't one.
+function sleepSeconds(choice) {
+  const c = String(choice || "").trim().toLowerCase();
+  if (c === "never") return 0;
+  const n = parseFloat(c);
+  if (!(n > 0)) return null;
+  return c.includes("hour") ? n * 3600 : c.includes("min") ? n * 60 : null;
+}
+
+</script>
+</body>
+</html>

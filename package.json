@@ -1,0 +1,6 @@
+{
+  "name": "flash-bot",
+  "private": true,
+  "description": "Flash Bot: Flash in a StackChan desk robot",
+  "scripts": { "test": "node --test tests/mood.test.js" }
+}

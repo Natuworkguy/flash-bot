@@ -1,0 +1,161 @@
+"""Updating the robot's firmware over Wi-Fi: the key through Flash, the firmware sent, and every way it can go."""
+
+from __future__ import annotations
+
+import http.server
+import threading
+
+import pytest
+
+
+class Robot(http.server.BaseHTTPRequestHandler):
+    """A stand-in robot taking POST /update?k=KEY, as its firmware does (status, body)."""
+
+    key = ""
+    got = b""
+    reply = (200, b"written: restarting")
+    old = False  # firmware from before Wi-Fi updates: everything unknown is a bare 403
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length)
+        if Robot.old:
+            status, text = 403, b""
+        elif f"k={Robot.key}" not in self.path or not Robot.key:
+            status, text = 403, b"no key: ask again from the Flash Bot page"
+        else:
+            Robot.got = body
+            status, text = Robot.reply
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def robot_at(monkeypatch):
+    import installer
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Robot)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    Robot.key, Robot.got, Robot.reply, Robot.old = "", b"", (200, b"written: restarting"), False
+    told: list[tuple] = []
+    monkeypatch.setattr(installer, "ROBOT_PORT", server.server_address[1])
+    monkeypatch.setattr(installer, "pause", lambda s: None)
+    monkeypatch.setattr(installer, "CHUNK", 1000)
+
+    def signal(which, **data):
+        told.append((which, data))
+        if which == "update":
+            Robot.key = data["key"]
+
+    monkeypatch.setattr(installer.bot, "signal", signal)
+    yield installer, told
+    server.shutdown()
+
+
+def progress(told):
+    return [d for w, d in told if w == "firmware-progress"]
+
+
+def test_it_sends_the_firmware_with_a_fresh_key(robot_at):
+    installer, told = robot_at
+    firmware = bytes(range(256)) * 40
+    installer.send(firmware, {"address": "127.0.0.1"})
+    assert Robot.got == firmware
+    keys = [d["key"] for w, d in told if w == "update"]
+    assert len(keys) == 1 and len(keys[0]) == 32
+    percents = [d["percent"] for d in progress(told) if d["percent"] >= 0]
+    assert percents[0] < 100 and percents[-1] == 100 and percents == sorted(percents)
+    installer.send(firmware, {"address": "127.0.0.1"})
+    assert len({d["key"] for w, d in told if w == "update"}) == 2  # never the same key twice
+
+
+def test_old_firmware_says_to_use_the_cable_once(robot_at):
+    installer, _ = robot_at
+    Robot.old = True
+    with pytest.raises(OSError, match="cable once"):
+        installer.send(b"x" * 5000, {"address": "127.0.0.1"})
+
+
+def test_the_robot_refusing_it_says_why(robot_at):
+    installer, _ = robot_at
+    Robot.reply = (500, b"Magic byte is wrong, not 0xE9")
+    with pytest.raises(OSError, match="Magic byte.*still has its old firmware"):
+        installer.send(b"x" * 5000, {"address": "127.0.0.1"})
+
+
+def test_no_robot_there(robot_at, monkeypatch):
+    installer, _ = robot_at
+    monkeypatch.setattr(installer, "ROBOT_PORT", 1)
+    with pytest.raises(OSError, match="same network"):
+        installer.send(b"x" * 5000, {"address": "127.0.0.1"})
+    with pytest.raises(OSError, match="address"):
+        installer.send(b"x", {})
+
+
+def test_install_wifi_builds_then_sends(robot_at, monkeypatch, tmp_path):
+    installer, told = robot_at
+    built = tmp_path / "firmware.bin"
+    monkeypatch.setattr(installer, "BUILT", built)
+    monkeypatch.setattr(installer, "platformio", lambda: ["pio"])
+    monkeypatch.setattr(installer.bot, "robot", lambda **k: {"address": "127.0.0.1", "device": "Flash Bot"})
+    runs = []
+
+    def build(pio, upload):
+        runs.append(upload)
+        built.write_bytes(b"\xe9firmware" * 300)
+        return True, ["done"]
+
+    monkeypatch.setattr(installer, "build", build)
+    installer.install_wifi()
+    assert runs == [False]  # built only: no USB upload
+    assert Robot.got == built.read_bytes()
+    assert progress(told)[-1]["state"] == "done"
+
+    monkeypatch.setattr(installer, "build", lambda pio, upload: (False, ["error: it broke"]))
+    installer.install_wifi()
+    assert progress(told)[-1]["state"] == "failed" and "it broke" in progress(told)[-1]["line"]
+
+    def nobody(**_):
+        raise RuntimeError("No Flash Bot is paired with Flash.")
+
+    monkeypatch.setattr(installer.bot, "robot", nobody)
+    installer.install_wifi()
+    assert progress(told)[-1] == {**progress(told)[-1], "state": "failed", "step": "No Flash Bot is paired with Flash."}
+    assert not installer.busy.locked()
+
+
+@pytest.mark.parametrize("status, firmware_now", [("updated", False), ("current", True), ("review", True)])
+def test_the_update_tile_updates_the_extension_first(monkeypatch, tmp_path, status, firmware_now):
+    import installer
+
+    sent = []
+    monkeypatch.setattr(installer, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(installer, "tell", lambda *a, **k: None)
+    monkeypatch.setattr(installer, "install_wifi", lambda: sent.append(True))
+    monkeypatch.setattr(installer.bot, "api", lambda *a, **k: {"status": status})
+    installer.update_everything()
+    assert bool(sent) == firmware_now
+    # Updated: the restarted helper finishes it, once.
+    assert installer.pending() == (status == "updated")
+    assert not installer.pending()
+
+
+def test_the_firmware_still_goes_when_the_extension_cant_update(monkeypatch, tmp_path):
+    import installer
+
+    sent = []
+    monkeypatch.setattr(installer, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(installer, "tell", lambda *a, **k: None)
+    monkeypatch.setattr(installer, "install_wifi", lambda: sent.append(True))
+
+    def fails(*a, **k):
+        raise RuntimeError("no source")
+
+    monkeypatch.setattr(installer.bot, "api", fails)
+    installer.update_everything()
+    assert sent

@@ -1,0 +1,91 @@
+# Flash Bot
+
+Flash, in a little desk robot: the [M5Stack StackChan](https://shop.m5stack.com/products/stackchan-kawaii-co-created-open-source-ai-desktop-robot).
+
+It sleeps when nothing is happening. Say your wake word and it wakes up,
+looks at you while you talk, and answers in Flash's own voice. It keeps
+listening after each reply until you say "voice off", and shows a small mic in
+the corner while it does. When Flash
+starts or finishes something, or has a notification for you, it looks up
+and shows you. A pat on the head makes it happy.
+
+It talks to [Flash](https://github.com/Natuworkguy/Flash) on your own
+computer, the way Flash's watch app does. Nothing goes anywhere else.
+
+## Try it before the robot arrives
+
+```
+/extension install github@Natuworkguy/flash-bot
+```
+
+**Flash Bot** appears in Flash's sidebar, with the robot on screen. It
+does everything the real one does: turn on **Listen for my wake word**
+and **Let it see me** to talk to it and have it look at you, or use the
+buttons to wake it, pat it, send it a test notification or put it to bed.
+Pick its **eye colour** there too; the robot uses the same one.
+
+## Put it on the robot
+
+You need [PlatformIO](https://platformio.org) (`pip install platformio`).
+
+1. Plug the robot in over USB-C and run `scripts/bot.sh flash`.
+2. On first start it shows "Set me up" and makes a Wi-Fi called
+   **Flash Bot**. Join it from your phone (the setup page opens itself).
+3. Pick your Wi-Fi, and type Flash's address and the code shown under
+   **Devices** (or **Flash Bot**) in Flash's sidebar: a code just for robots. Flash has to be on your network:
+   `flash --web --lan`, or `/web lan`.
+
+It remembers all of it. Hold a finger on its screen for eight seconds to
+set it up again.
+
+## What it uses
+
+- Your wake word, and what you say, are heard by Flash's listening model on
+  your computer (the robot streams its microphone to Flash while it waits).
+- Its replies are spoken in Flash's voice, from Flash.
+- It finds your face with its own camera, on the robot: skin-coloured pixels
+  in a small picture. Nothing from the camera leaves the robot.
+
+Like an assistant in the room: with **Say hello aloud** on, the first time it
+sees you of a morning it briefs you out loud (what's on today, what's waiting),
+and Flash can **announce** something on every robot in the house at once
+("tell everyone dinner's ready"), with a chime first.
+
+**A webcam.** Ask Flash to use the robot as your webcam (or run
+`python tools/webcam.py`): its camera shows up as a camera in Zoom, Meet,
+FaceTime, OBS and the rest, through pyvirtualcam (`pip install pyvirtualcam`;
+on macOS and Windows it uses OBS's virtual camera, so install OBS once; on
+Linux, v4l2loopback). It is also served on this computer only, at
+`http://127.0.0.1:8090/webcam.mjpg`, for OBS's Media Source. Its 320 x 240
+picture is scaled up smoothly to 1280 x 960. Ask again to turn it off.
+
+How it behaves, mood by mood: [docs/behavior.md](docs/behavior.md).
+
+## Hardware notes
+
+Built for the StackChan kit (CoreS3, ESP32-S3, 16 MB flash, 8 MB PSRAM,
+320 x 240 touch screen, GC0308 camera, two mics and a speaker, and two
+Feetech SCS0009 bus servos for the head on Serial2, GPIO 7 and 6). The
+servo bus speed, centres and limits are in `firmware/src/config.h`: check
+them against your robot when it arrives. They follow the community's
+notes on this kit, not a test on one.
+
+The rest of its body, all on the CoreS3's own I2C bus (GPIO 12 and 11)
+unless said: the Si12T touch panel along its head (0x68, front, middle and
+back), the PY32 chip in its base (0x6F) that switches the servos' power and
+drives its 12 RGB LEDs (its pin 13), the ST25R3916 NFC reader (0x50, read
+with M5Stack's M5Unit-NFC), and its infrared, sent on GPIO 5 and heard on
+GPIO 10 (IRremoteESP8266). Cards and remote buttons are kept in Flash, as
+the extension's `cards` and `ir_codes` settings, and managed on the Flash
+Bot page.
+
+## Tests
+
+`npm test` runs the behaviour tests (Node 18 or later).
+
+`python -m pytest tests/python` runs the face finder's tests: finding faces in light and dark, who it knows and
+how that's kept, learning a face, naming people only when sure, the owner known better over time, a long run in a
+changing room, and the whole thing end to end against stand-ins for Flash and the robot. They need OpenCV and
+scikit-image (for their sample photos). The ones that recognise faces need the recognition model: they use the
+one in `~/.flash/bot-faces` once Flash Bot has fetched it, or set `FLASHBOT_SFACE` to its path. Set
+`FLASH_SOURCE` to a copy of Flash to also run them through a real Flash server.

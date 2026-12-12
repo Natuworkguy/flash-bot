@@ -5,8 +5,8 @@ on the page asks this, which builds the firmware here and writes it onto the
 robot with PlatformIO, saying how it goes as it goes. Update over Wi-Fi does
 the same with no cable: the firmware is built here and sent to the robot on
 your network (it must have firmware that takes updates this way, which a
-cable install gives it once). PlatformIO is installed
-into Flash's Python the first time; its first build also fetches the ESP32
+cable install gives it once). The page can also erase the robot over USB.
+PlatformIO is installed in its own Python environment when needed; its first build also fetches the ESP32
 tools (a few hundred MB, once), so the first install takes several minutes
 and later ones about one.
 
@@ -28,12 +28,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # Update from the robot's own menu: the extension is brought up to date first, which restarts this
 # helper, so what is left to do is written here and picked up again as it starts.
 PENDING = Path.home() / ".flash" / "bot-update-pending.json"
+PIO_VENV = Path.home() / ".flash" / "bot-platformio"
 FIRMWARE = HERE.parent / "firmware"
 BUILT = FIRMWARE / ".pio" / "build" / "stackchan" / "firmware.bin"
 ROBOT_PORT = 81         # the robot's camera server, which also takes updates
@@ -53,29 +55,38 @@ STEPS = [
 ]
 
 
-def tell(state: str, step: str = "", line: str = "", percent: int = -1) -> None:
+def tell(state: str, step: str = "", line: str = "", percent: int = -1, *, topic: str = "firmware-progress") -> None:
     """How the install is going, to the Flash Bot page."""
 
     try:
-        bot.signal("firmware-progress", state=state, step=step, line=line[-200:], percent=percent)
+        bot.signal(topic, state=state, step=step, line=line[-200:], percent=percent)
     except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
         # In its log, for the page to find when it hears nothing.
         print(time.strftime("%H:%M:%S"), f"Couldn't tell the Flash Bot page how it's going ({exc}).", flush=True)
 
 
-def platformio() -> list[str]:
-    """How to run PlatformIO here, installed into Flash's Python if it isn't."""
+def platformio(report=None) -> list[str]:
+    """Use an existing PlatformIO or install it without modifying Flash's Python."""
 
-    found = subprocess.run(  # nosec B603 -- this Python
-        [sys.executable, "-m", "platformio", "--version"], capture_output=True, check=False)
-    if found.returncode != 0:
-        tell("working", "Installing PlatformIO (once)")
-        done = subprocess.run(  # nosec B603 -- pip, for this Python
-            [sys.executable, "-m", "pip", "install", "--quiet", "platformio"],
-            capture_output=True, text=True, check=False, timeout=1800)
+    python = PIO_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    for executable in (Path(sys.executable), python):
+        if executable.is_file():
+            command = [str(executable), "-m", "platformio"]
+            found = subprocess.run([*command, "--version"], capture_output=True, check=False, timeout=30)
+            if found.returncode == 0:
+                return command
+
+    (report or tell)("working", "Installing PlatformIO (once)")
+    # venv bootstraps its own pip even when Flash runs in a pipx environment without pip.
+    for command, action, timeout in (
+        ([sys.executable, "-m", "venv", str(PIO_VENV)], "create PlatformIO's Python environment", 120),
+        ([str(python), "-m", "pip", "install", "--quiet", "platformio"], "install PlatformIO", 1800),
+    ):
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=timeout)
         if done.returncode != 0:
-            raise RuntimeError("Couldn't install PlatformIO: " + (done.stderr.strip().splitlines() or ["pip failed"])[-1])
-    return [sys.executable, "-m", "platformio"]
+            detail = (done.stderr or done.stdout).strip()
+            raise RuntimeError(f"Couldn't {action}." + (f" {detail}" if detail else ""))
+    return [str(python), "-m", "platformio"]
 
 
 def build(pio: list[str], upload: bool) -> tuple[bool, list[str]]:
@@ -250,6 +261,46 @@ def install() -> None:
         busy.release()
 
 
+def wipe() -> None:
+    """Erase all of the USB-connected robot's flash, without installing firmware."""
+
+    report = partial(tell, topic="firmware-wipe-progress")
+    if not busy.acquire(blocking=False):
+        report("failed", "A firmware operation is already running. Try again when it finishes.")
+        return
+    try:
+        report("working", "Getting ready to wipe")
+        if not (FIRMWARE / "platformio.ini").is_file():
+            raise RuntimeError("The firmware isn't in this copy of Flash Bot. Update the Flash Bot extension.")
+        pio = platformio(report)
+        report("working", "Finding the robot over USB")
+        listed = subprocess.run([*pio, "device", "list", "--json-output"],
+                                capture_output=True, text=True, check=True, timeout=30)
+        # CoreS3's board ID and the ESP32-S3's native USB Serial/JTAG ID.
+        ports = [device["port"] for device in json.loads(listed.stdout)
+                 if re.search(r"\bVID:PID=303A:(?:8119|1001)\b", device["hwid"], re.IGNORECASE)]
+        if not ports:
+            raise RuntimeError("No compatible USB device found. Connect the robot with a data cable. "
+                               "If it still doesn't appear, hold its reset button until the green light comes on.")
+        if len(ports) != 1:
+            raise RuntimeError("More than one compatible USB device found. Unplug the others and try again.")
+        report("working", "Erasing the robot's flash", ports[0])
+        erased = subprocess.run(
+            [*pio, "run", "-d", str(FIRMWARE), "-e", "stackchan", "-t", "erase", "--upload-port", ports[0]],
+            capture_output=True, text=True, check=False, timeout=900,
+            env={**os.environ, "PLATFORMIO_NO_ANSI": "1"})
+        if erased.returncode != 0:
+            report("failed", "Couldn't wipe the robot. Close anything using its serial port and try again in "
+                             "download mode (hold reset until the green light comes on).",
+                   (erased.stderr or erased.stdout).strip())
+            return
+        report("done", "Wiped. Use Install with a cable to put Flash Bot back on it.")
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+        report("failed", str(exc))
+    finally:
+        busy.release()
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     url = os.environ.get("FLASH_WEB_URL", "").rstrip("/")
@@ -271,8 +322,12 @@ def main() -> None:
                         event = json.loads(line[5:])
                     except ValueError:
                         continue
-                    if (event.get("type") == "extension-signal" and event.get("name") == "bot"
-                            and event.get("signal") == "firmware-install"):
+                    if event.get("type") != "extension-signal" or event.get("name") != "bot":
+                        continue
+                    if event.get("signal") == "firmware-wipe" and not event.get("from"):
+                        print(time.strftime("%H:%M:%S"), "Heard: Wipe with a cable.", flush=True)
+                        threading.Thread(target=wipe, daemon=True).start()
+                    elif event.get("signal") == "firmware-install":
                         data = event.get("data") or {}
                         wifi, fresh = data.get("how") == "wifi", bool(data.get("fresh"))
                         # Which robot: the one that asked (its Update tile), or the one picked on the page.

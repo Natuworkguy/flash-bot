@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import http.server
+import json
+import subprocess
 import threading
 
 import pytest
@@ -59,6 +61,65 @@ def robot_at(monkeypatch):
 
 def progress(told):
     return [d for w, d in told if w == "firmware-progress"]
+
+
+def test_platformio_bootstraps_outside_the_pipless_flash_environment(monkeypatch, tmp_path):
+    import installer
+
+    flash_python = tmp_path / "flash-python"
+    flash_python.touch()
+    venv = tmp_path / "bot-platformio"
+    monkeypatch.setattr(installer.sys, "executable", str(flash_python))
+    monkeypatch.setattr(installer, "PIO_VENV", venv)
+    monkeypatch.setattr(installer, "tell", lambda *a: None)
+    commands = []
+
+    def run(command, **_):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 1 if "--version" in command else 0)
+
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    pio = installer.platformio()
+    assert commands == [
+        [str(flash_python), "-m", "platformio", "--version"],
+        [str(flash_python), "-m", "venv", str(venv)],
+        [pio[0], "-m", "pip", "install", "--quiet", "platformio"],
+    ]
+    assert pio == [str(venv / ("Scripts/python.exe" if installer.os.name == "nt" else "bin/python")),
+                   "-m", "platformio"]
+
+
+@pytest.mark.parametrize(("matching_ids", "expected_port"), [
+    ([], None),
+    (["303a:1001", "303A:8119"], None),
+    (["303a:1001"], "/dev/usb0"),
+])
+def test_wipe_erases_only_one_compatible_port(monkeypatch, matching_ids, expected_port):
+    import installer
+
+    ports = [{"port": "Bluetooth", "hwid": "n/a"}] + [
+        {"port": f"/dev/usb{i}", "hwid": f"USB VID:PID={hwid} SER=abc"} for i, hwid in enumerate(matching_ids)
+    ]
+    monkeypatch.setattr(installer, "platformio", lambda report: ["pio"])
+    told = []
+    monkeypatch.setattr(installer.bot, "signal", lambda topic, **data: told.append((topic, data)))
+    commands = []
+
+    def run(command, **_):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(ports))
+
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    installer.wipe()
+    assert commands[0] == ["pio", "device", "list", "--json-output"]
+    if expected_port:
+        assert commands[1] == ["pio", "run", "-d", str(installer.FIRMWARE), "-e", "stackchan",
+                               "-t", "erase", "--upload-port", expected_port]
+    else:
+        assert len(commands) == 1
+    assert told[-1][1]["state"] == ("done" if expected_port else "failed")
+    assert all(topic == "firmware-wipe-progress" for topic, _ in told)
+    assert not installer.busy.locked()
 
 
 def test_it_sends_the_firmware_with_a_fresh_key(robot_at):

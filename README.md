@@ -26,9 +26,9 @@ Pick its **eye colour** there too; the robot uses the same one.
 
 ## Put it on the robot
 
-You need [PlatformIO](https://platformio.org) (`pip install platformio`).
-
-1. Plug the robot in over USB-C and run `scripts/bot.sh flash`.
+1. Plug the robot into this computer with a USB-C data cable. In the Flash Bot
+   sidebar, under **Its firmware**, click **Install with a cable**. The first
+   install sets up PlatformIO and downloads the ESP32 build tools.
 2. On first start it shows "Set me up" and makes a Wi-Fi called
    **Flash Bot**. Join it from your phone (the setup page opens itself).
 3. Pick your Wi-Fi, and type Flash's address and the code shown under
@@ -37,6 +37,14 @@ You need [PlatformIO](https://platformio.org) (`pip install platformio`).
 
 It remembers all of it. Hold a finger on its screen for eight seconds to
 set it up again.
+
+Use **Wipe with a cable** under **Its firmware** to erase the connected
+robot's firmware and saved data, including Wi-Fi and pairing. Connect only
+the robot you want to wipe. To use it again, choose **Install with a cable**
+and pair it again.
+
+To install from a terminal, install [PlatformIO](https://platformio.org)
+and run `scripts/bot.sh flash`.
 
 ## What it uses
 

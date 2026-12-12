@@ -423,6 +423,7 @@
     <div class="row" style="justify-content:flex-start;margin-top:0;align-items:center">
       <button type="button" id="fw-wifi" class="primary">Update over Wi-Fi</button>
       <button type="button" id="fw-install">Install with a cable</button>
+      <button type="button" id="fw-wipe">Wipe with a cable</button>
       <span class="note" id="fw-step" style="margin:0;text-align:left"></span>
     </div>
     <div class="fw-bar" id="fw-bar" hidden><div id="fw-fill"></div></div>
@@ -578,6 +579,7 @@ Flash.on("*", (e) => {
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "status" && (!said || !chosenRobot || said === chosenRobot)) showStatus(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-people") showPeople(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "firmware-progress") showInstall(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "firmware-wipe-progress") showInstall(e.data || {}, "wipe");
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-setup") showFaceSetup(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-enrol") showEnrol(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "faces" && liveKey) showTags(e.data || {});
@@ -1376,13 +1378,15 @@ function helperSilent(which, log) {
 }
 
 let installing = false, installHeard = 0;
-function showInstall(d) {
-  installHeard = Date.now();
+function showInstall(d, how = installHow) {
+  installHeard++;
+  installHow = how;
   const working = d.state === "working";
   installing = working;
-  $("#fw-install").disabled = $("#fw-wifi").disabled = working;
+  $("#fw-install").disabled = $("#fw-wifi").disabled = $("#fw-wipe").disabled = working;
   $("#fw-install").textContent = working && installHow === "cable" ? "Installing…" : "Install with a cable";
   $("#fw-wifi").textContent = working && installHow === "wifi" ? "Updating…" : "Update over Wi-Fi";
+  $("#fw-wipe").textContent = working && installHow === "wipe" ? "Wiping…" : "Wipe with a cable";
   $("#fw-step").textContent = d.step || "";
   $("#fw-bar").hidden = !working && d.state !== "done";
   const bar = $("#fw-bar");
@@ -1395,24 +1399,35 @@ function showInstall(d) {
     log.textContent = d.state === "failed" ? d.line : (log.textContent + "\n" + d.line).split("\n").slice(-40).join("\n").trim();
     log.scrollTop = log.scrollHeight;
   }
-  if (d.state === "done") Flash.toast(installHow === "wifi" ? "Updated. The robot is restarting into it." : "Firmware installed. The robot is restarting.");
+  if (d.state === "done") Flash.toast(d.step);
 }
 let installHow = "cable";
 $("#fw-install").onclick = () => startInstall("cable");
 $("#fw-wifi").onclick = () => startInstall("wifi");
+$("#fw-wipe").onclick = async () => {
+  if (await ask("Wipe the USB-connected robot?",
+    "This erases its firmware and saved data, including Wi-Fi and pairing. Connect only the robot you want to wipe and unplug other ESP boards. You'll need to install firmware again before it can start.",
+    "Wipe robot")) startInstall("wipe");
+};
 function startInstall(how) {
-  installHow = how;
+  if (installing) return;
   $("#fw-log").textContent = "";
   $("#fw-log").hidden = true;
-  showInstall({ state: "working", step: "Starting" });
+  showInstall({ state: "working", step: "Starting" }, how);
   // The robot shows it's preparing an update straight away, before the computer has said anything.
   if (how === "wifi") signal("firmware-asked", {});
-  const asked = Date.now();
-  signal("firmware-install", { ...(how === "wifi" ? { how } : {}), ...(chosenRobot ? { robot: chosenRobot } : {}) });
+  const asked = installHeard;
+  if (how === "wipe") {
+    Flash.request("extension-signal", "bot", { signal: "firmware-wipe", data: {} })
+      .catch((e) => showInstall({ state: "failed", step: e.message }));
+  } else {
+    signal("firmware-install", { ...(how === "wifi" ? { how } : {}), ...(chosenRobot ? { robot: chosenRobot } : {}) });
+  }
   // Nothing back: the installer isn't running yet (Flash was opened before this update).
-  setTimeout(() => {
-    if (installHeard > asked + 200 || !installing) return;
-    helperTrouble("installer").then(({ text, log }) => showInstall({ state: "failed", step: text, line: log || "" }));
+  setTimeout(async () => {
+    if (installHeard !== asked || !installing) return;
+    const { text, log } = await helperTrouble("installer");
+    if (installHeard === asked) showInstall({ state: "failed", step: text, line: log || "" });
   }, 15000);
 }
 

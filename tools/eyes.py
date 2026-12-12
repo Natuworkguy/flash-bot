@@ -39,6 +39,7 @@ from vision.recognition import Recognition
 
 DETECTOR = HERE / "models" / "face_detection_yunet_2023mar.onnx"
 FACES = Path.home() / ".flash" / "bot-faces"   # who it knows, its state, and the recognition model
+EYES_VENV = Path.home() / ".flash" / "bot-eyes-python"
 VIEW = FACES / "view.json"   # who is in front of it right now, for Flash's agents (the robot tool)
 VIEW_EVERY = 1.0     # seconds between writing it while it watches
 QUIET_SEND = 0.4     # with nobody in view, "no faces" this often: the robot knows this still runs
@@ -55,7 +56,7 @@ def say(text: str) -> None:
 
 
 def opencv():
-    """OpenCV, installed into Flash's Python the first time it's needed."""
+    """Use OpenCV already installed, or install it into the face finder's own environment."""
 
     try:
         import cv2
@@ -63,10 +64,21 @@ def opencv():
         return cv2
     except ImportError:
         pass
-    say("Installing OpenCV (once) to find faces on this computer...")
-    subprocess.run(  # nosec B603 -- pip, for this Python
-        [sys.executable, "-m", "pip", "install", "--quiet", "opencv-python-headless"],
-        check=False, timeout=1800)
+    python = EYES_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        say("Preparing the face finder's Python environment...")
+        subprocess.run([sys.executable, "-m", "venv", str(EYES_VENV)],
+                       check=True, timeout=120)
+    found = subprocess.run([str(python), "-c", "import cv2"],
+                           capture_output=True, check=False, timeout=30)
+    if found.returncode:
+        say("Installing OpenCV (once) to find faces on this computer...")
+        subprocess.run([str(python), "-m", "pip", "install", "--quiet", "opencv-python-headless"],
+                       check=True, timeout=1800)
+    site = subprocess.check_output(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        text=True, timeout=30).strip()
+    sys.path.insert(0, site)
     import cv2
 
     return cv2

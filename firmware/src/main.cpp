@@ -311,6 +311,11 @@ static String timeLeft(uint32_t ms) {
 // page can say why it last restarted). Made on the main loop, sent from the task below.
 static portMUX_TYPE statusLock = portMUX_INITIALIZER_UNLOCKED;
 static char statusState[12] = "", restartWhy[96] = "";
+// RTC memory survives software and watchdog resets without writing flash on
+// every sleep/wake transition. A cold boot starts with the normal idle state.
+RTC_NOINIT_ATTR static uint32_t sleepStateMarker;
+RTC_NOINIT_ATTR static uint32_t sleptBeforeReset;
+constexpr uint32_t SLEEP_STATE_MARKER = 0x534c4550;
 static volatile bool statusWanted = true;
 // Restarts in a row caused by the camera's own task: kept through a restart (not through power
 // off), so after three it starts without the camera instead of crashing round and round.
@@ -1392,11 +1397,18 @@ void setup() {
   Viewer::begin();
   xTaskCreatePinnedToCore(settingsTask, "settings", 8192, nullptr, 1, nullptr, 0);
   mood = Mood(now());
+  const auto reset = esp_reset_reason();
+  const bool restoreSleep = sleepStateMarker == SLEEP_STATE_MARKER && sleptBeforeReset == 1 &&
+      (reset == ESP_RST_PANIC || reset == ESP_RST_INT_WDT || reset == ESP_RST_TASK_WDT ||
+       reset == ESP_RST_WDT || reset == ESP_RST_SW);
+  sleepStateMarker = SLEEP_STATE_MARKER;
+  sleptBeforeReset = false;
   if (whyRestarted()) {
     Serial.printf("Restarted: %s\n", restartWhy);
 
-    mood.status({"notify", "I restarted", restartWhy}, now());
+    if (!restoreSleep) mood.status({"notify", "I restarted", restartWhy}, now());
   }
+  if (restoreSleep) mood.nap(now());
 }
 
 // Deep sleep: says so, puts everything it can out, and sleeps until its screen is touched (or, with
@@ -1621,7 +1633,8 @@ void loop() {
 
   // What Flash is doing.
   Event e;
-  while (Link::nextEvent(e)) onEvent(e);
+  // Leave time for the rest of the loop even during a continuous event burst.
+  for (int processed = 0; processed < 8 && Link::nextEvent(e); ++processed) onEvent(e);
 
   // What it heard.
   String said;
@@ -1917,5 +1930,6 @@ void loop() {
       head.aim(p.yaw, p.pitch, dt);
     }
   }
+  sleptBeforeReset = mood.state() == State::Sleep;
   delay(2);
 }

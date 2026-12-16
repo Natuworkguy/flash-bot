@@ -363,6 +363,7 @@ static void sendStatus() {
   data["home_pitch"] = roundf(homePitch);
   data["home_learn"] = (bool)homeLearn;
   data["servo_power"] = head.powerChip();
+  data["servo_resting"] = head.resting();
   data["battery"] = Battery::level();
   data["charging"] = Battery::charging();
   data["amps"] = roundf(Battery::amps() * 100) / 100;

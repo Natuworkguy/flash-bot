@@ -78,6 +78,11 @@ servo bus speed, centres and limits are in `firmware/src/config.h`: check
 them against your robot when it arrives. They follow the community's
 notes on this kit, not a test on one.
 
+When its head has been still for about a second, the servos let go
+(torque off), so the motors draw nothing and make no high-pitched whine.
+Turn its head by hand while it rests and it powers back up and eases back
+to where it was looking.
+
 The rest of its body, all on the CoreS3's own I2C bus (GPIO 12 and 11)
 unless said: the Si12T touch panel along its head (0x68, front, middle and
 back), the PY32 chip in its base (0x6F) that switches the servos' power and

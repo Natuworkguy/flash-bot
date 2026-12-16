@@ -6,7 +6,7 @@ One set of rules, in two places: `extension/mood.js` (the simulator) and
 
 | Mood | When | Face | Head |
 | --- | --- | --- | --- |
-| **Idle** | Nothing going on | Two upright pill eyes, no pupils, drifting and blinking every few seconds, a small smile | Turns to your face while it sees you, else a small slow sway |
+| **Idle** | Nothing going on | Two upright pill eyes, no pupils, drifting and blinking every few seconds, a small smile | Turns to your face while it sees you, else holds still, its motors off so they make no sound |
 | **Asleep** | Five minutes (Falls asleep after, in its settings) with nothing from you; Flash's cards don't keep it up | Eyes closed, "z z z", breathing | Nods down 5 degrees, then the servos let go |
 | **Waking** | A pat while asleep: on its screen, or on top of its head | Sleepy eyes and a yawn for 1.4 s | Lifts up |
 | **Listening** | Your wake word, at once, even from asleep | Wide eyes, a dot for a mouth that swells as you speak, sound waves at its sides | Turns to your face |

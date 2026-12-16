@@ -125,7 +125,7 @@ void Head::powerOff() {
 }
 
 void Head::hold() {
-  if (relaxed_) return;
+  if (relaxed_ || resting_) return;
   powerOn();  // still on, or found now if the chip didn't answer at the start
   writeByte(SERVO_YAW, TORQUE, 1);
   writeByte(SERVO_PITCH, TORQUE, 1);
@@ -155,6 +155,7 @@ void Head::calibrate(int yawCenter, int pitchLevel, int pitchUp) {
 }
 
 void Head::raw(int yawSteps, int pitchSteps) {
+  resting_ = false;
   if (relaxed_) {
     writeByte(SERVO_YAW, TORQUE, 1);
     writeByte(SERVO_PITCH, TORQUE, 1);
@@ -178,13 +179,33 @@ void Head::aim(float yaw, float pitch, float dt) {
   float k = 1 - powf(0.75f, dt * 30);
   yaw_ += (yaw - yaw_) * k;
   pitch_ += (pitch - pitch_) * k;
-  if (relaxed_) {
-    writeByte(SERVO_YAW, TORQUE, 1);
-    writeByte(SERVO_PITCH, TORQUE, 1);
-    relaxed_ = false;
-  }
   int ys = yawCenter_ + int(yaw_ * STEPS_PER_DEGREE);
   int ps = pitchLevel_ + pitchSign_ * int(pitch_ * STEPS_PER_DEGREE);
+  if (relaxed_) {
+    // Let go for sleep or cooling: from where it is now, not with a jump.
+    relaxed_ = false;
+    resting_ = true;
+    restYaw_ = restPitch_ = -1;
+  }
+  if (resting_) {
+    // Told to point somewhere else: power back on and go.
+    if (restYaw_ < 0 || abs(ys - restYaw_) > 3 || abs(ps - restPitch_) > 3) {
+      wake();
+      ys = yawCenter_ + int(yaw_ * STEPS_PER_DEGREE);
+      ps = pitchLevel_ + pitchSign_ * int(pitch_ * STEPS_PER_DEGREE);
+    } else {
+      // Now and then, where it really is: moved by hand, it wakes and eases back (recentres).
+      if (millis() >= lookAt_) {
+        lookAt_ = millis() + 500;
+        int y = position(SERVO_YAW), p = position(SERVO_PITCH);
+        if (y >= 0 && p >= 0) {
+          if (settledYaw_ < 0) settledYaw_ = y, settledPitch_ = p;  // as it settled once let go
+          else if (abs(y - settledYaw_) > REST_MOVED_STEPS || abs(p - settledPitch_) > REST_MOVED_STEPS) wake();
+        }
+      }
+      if (resting_) return;
+    }
+  }
   // Only when it would move a step: the bus stays quiet when it is still.
   if (ys != lastYaw_) {
     write(SERVO_YAW, ys, 60);
@@ -194,6 +215,45 @@ void Head::aim(float yaw, float pitch, float dt) {
     write(SERVO_PITCH, ps, 60);
     lastPitch_ = ps;
   }
+  // Still (within a step or two) and there: after a moment, it lets go.
+  bool there = fabsf(yaw - yaw_) < 0.6f && fabsf(pitch - pitch_) < 0.6f;
+  if (!there || stillYaw_ < 0 || abs(ys - stillYaw_) > 2 || abs(ps - stillPitch_) > 2) {
+    stillYaw_ = ys;
+    stillPitch_ = ps;
+    stillSince_ = millis();
+  } else if (millis() - stillSince_ >= REST_AFTER_MS) {
+    rest(ys, ps);
+  }
+}
+
+void Head::rest(int ys, int ps) {
+  writeByte(SERVO_YAW, TORQUE, 0);
+  writeByte(SERVO_PITCH, TORQUE, 0);
+  resting_ = true;
+  restYaw_ = ys;
+  restPitch_ = ps;
+  settledYaw_ = settledPitch_ = -1;
+  lookAt_ = millis() + 400;  // a moment to settle before where it rests is taken
+}
+
+void Head::wake() {
+  // From where it is now (it may have been moved, or sagged a little): told to stay there first,
+  // so torque on doesn't snap it back, then eased to where it should point.
+  int y = position(SERVO_YAW), p = position(SERVO_PITCH);
+  if (y >= 0) {
+    yaw_ = (y - yawCenter_) / STEPS_PER_DEGREE;
+    write(SERVO_YAW, y, 0);
+  }
+  if (p >= 0) {
+    pitch_ = pitchSign_ * (p - pitchLevel_) / STEPS_PER_DEGREE;
+    write(SERVO_PITCH, p, 0);
+  }
+  powerOn();
+  writeByte(SERVO_YAW, TORQUE, 1);
+  writeByte(SERVO_PITCH, TORQUE, 1);
+  resting_ = false;
+  lastYaw_ = lastPitch_ = -1;
+  stillYaw_ = stillPitch_ = -1;
 }
 
 void Head::relax() {
@@ -201,4 +261,5 @@ void Head::relax() {
   writeByte(SERVO_PITCH, TORQUE, 0);
   lastYaw_ = lastPitch_ = -1;
   relaxed_ = true;
+  resting_ = false;
 }

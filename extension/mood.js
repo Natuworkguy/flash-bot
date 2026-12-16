@@ -201,9 +201,9 @@
       } else if (s === "happy") {
         eyes = "happy"; mouth = "grin"; yaw = Math.sin(age * 12) * 8 * Math.max(0, 1 - age / T.happy);
       } else {
-        // Idle: drifting, a little sway, now and then a look around.
+        // Idle: the eyes drift, the head holds still (its servos let go and stay quiet).
         gx = wobble(now * 0.6, 1) * 0.5; gy = wobble(now * 0.5, 4) * 0.25;
-        yaw = wobble(now * 0.15, 7) * 10; pitch = wobble(now * 0.12, 3) * 3;
+        yaw = 0; pitch = 0;
       }
       // A face asked for, for a moment: the same faces and times as the firmware's.
       if (s !== "sleep" && this.emoteAt >= 0) {

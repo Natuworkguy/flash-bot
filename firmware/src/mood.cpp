@@ -386,12 +386,12 @@ Pose Mood::pose(float now) {
       p.mouth = Mouth::Grin;
       p.yaw = sinf(age * 12) * 8 * fmaxf(0, 1 - age / Times::Happy);
       break;
-    default:  // Idle: it looks at you while it can see you; otherwise drifting, a little sway
+    default:  // Idle: it looks at you while it can see you; otherwise its eyes drift, head still
       if (seen_) {
         p.gazeX = faceX_;
         p.gazeY = faceY_;
         p.yaw = lookYaw_;
-        p.pitch = lookPitch_ + wobble(now * 0.12f, 3) * 1.5f;
+        p.pitch = lookPitch_;
         break;
       }
       // Not seeing anyone: back to where you usually are, and if you aren't there, it looks
@@ -401,8 +401,9 @@ Pose Mood::pose(float now) {
       if (canSee_ && !workWoke_ && searching(now - fmaxf(fmaxf(since_, seenSince_), searchFrom_), p)) break;
       p.gazeX = wobble(now * 0.6f, 1) * 0.5f;
       p.gazeY = wobble(now * 0.5f, 4) * 0.25f;
-      p.yaw = lookYaw_ + wobble(now * 0.15f, 7) * 10;
-      p.pitch = lookPitch_ + wobble(now * 0.12f, 3) * 3;
+      // The head holds still, so its servos can let go and stay quiet; the eyes do the drifting.
+      p.yaw = lookYaw_;
+      p.pitch = lookPitch_;
   }
   // Pointed by hand: the head goes there, the eyes lead it.
   if (s != State::Sleep && now < steerUntil_) {

@@ -388,3 +388,13 @@ def test_stopping_a_scan_keeps_nothing(made, photos):
     last = [d for w, d in sent if w == "face-enrol"][-1]
     assert last["done"] and last["stopped"]
     assert not r.cancel()  # nothing to stop
+
+
+def test_who_it_sees_is_told_to_flash_for_voices(made, photos):
+    r, clock, _sent, _said, finder = made()
+    told = []
+    r.hint = lambda names, owner: told.append((names, owner))
+    learn(r, clock, finder, photos["astro"])
+    look(r, clock, finder, photos["astro"], times=3)
+    owner = r.people.owner == "Nathan"
+    assert told and told[-1] == ([] if owner else ["Nathan"], owner)

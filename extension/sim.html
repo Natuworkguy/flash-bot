@@ -533,10 +533,11 @@ async function say(text) {
   src.start(); level();
 }
 
-async function ask(text) {
+async function ask(text, speaker = "") {
   mood.heard(now());
   try {
-    const sent = await post("/api/send", { chat: botChat, text, voice: true });
+    // Who said it, as Flash told from their voice: a guest gets a guest's answers.
+    const sent = await post("/api/send", { chat: botChat, text, voice: true, ...(speaker ? { voice_note: { speaker } } : {}) });
     if (sent.chat && sent.chat !== botChat) { botChat = sent.chat; store.set(`chat-${simId}`, botChat); }
     waitingReply = true;
   } catch (e) { Flash.toast(e.message); mood.gaveUp(now()); }
@@ -610,7 +611,7 @@ async function finishListening() {
     // "Voice off" ends voice mode; first, "never mind" quietly ends it; anything else goes to Flash.
     if (r.exit && ears.first) mood.dismissed(now());
     else if (r.exit) mood.voiceOff(now());
-    else if (r.text && r.text.trim()) ask(r.text.trim()); else mood.gaveUp(now());
+    else if (r.text && r.text.trim()) ask(r.text.trim(), r.speaker || ""); else mood.gaveUp(now());
   } catch (e) { Flash.toast(e.message); mood.gaveUp(now()); }
 }
 

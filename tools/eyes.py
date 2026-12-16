@@ -88,6 +88,21 @@ def signal_robot(which: str, **data) -> None:
     bot.signal(which, **data)
 
 
+def voice_hint(names: list, owner: bool) -> None:
+    """Who the camera sees, told to Flash: a voice that came close to one of them is taken as
+    them (Flash's voice API). Refreshed every few seconds while they're in view."""
+
+    url = os.environ.get("FLASH_WEB_URL", "").rstrip("/")
+    if not url:
+        return
+    body = json.dumps({"names": names, "owner": owner, "seconds": 12 if names or owner else 0}).encode()
+    request = urllib.request.Request(
+        url + "/api/voice/hint", data=body, method="POST",
+        headers={"Content-Type": "application/json", "X-Flash-Token": os.environ.get("FLASH_WEB_TOKEN", "")})
+    with urllib.request.urlopen(request, timeout=5):  # nosec B310 -- Flash, on this computer
+        pass
+
+
 def send_clock() -> None:
     """The time where the user is, for the robot's own clock (with Flash or not)."""
 
@@ -285,7 +300,7 @@ def start(folder: Path = FACES) -> Recognition:
     """Who it knows and the page's requests, ready before OpenCV is (it can take a minute to install)."""
 
     recognition = Recognition(People(folder / "people.json"), Model(folder), folder / "state.json",
-                              send=signal_robot, say=say)
+                              send=signal_robot, say=say, hint=voice_hint)
     handlers = {
         "face-learn": lambda d: recognition.learn(d.get("name", ""), bool(d.get("owner")), bool(d.get("more")),
                                                   agent=bool(d.get("agent"))),

@@ -58,9 +58,11 @@ class Track:
 class Recognition:
     def __init__(self, people: People, model: Model, state_path: Path,
                  send: Callable[..., None] | None = None, say: Callable[[str], None] = lambda _: None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 hint: Callable[[list, bool], None] | None = None) -> None:
         self.people, self.model, self.state_path = people, model, Path(state_path)
         self.send, self.say, self.clock = send, say, clock
+        self.hint = hint                  # who it sees, told to Flash to help it tell voices apart
         self.cv2: Any = None              # OpenCV, once it's installed
         self.lock = threading.RLock()
         self.tracks: list[Track] = []
@@ -282,6 +284,11 @@ class Recognition:
             self.say(f"Knows {self.people.owner} a little better (a new look of them).")
         if changed or grew:
             self.publish()
+        if changed and self.hint is not None:
+            try:
+                self.hint([n for n in seen if n != self.people.owner], self.people.owner in seen)
+            except Exception as exc:  # noqa: BLE001 -- Flash not hearing is never a crash here
+                self.say(f"Couldn't tell Flash who it sees ({exc}).")
         return self.names
 
     def _finish(self, learning: Enrolment) -> None:

@@ -35,7 +35,7 @@ bool speakerOn() {
 }
 volatile bool pendingSay = false, listenNow = false, listenFirst = false, talking = false, pendingAsk = false;
 String toAsk;  // under sayLock
-void sendAsk(const String& text);
+void sendAsk(const String& text, const String& speaker = "");
 volatile float mouthLevel = 0, earLevel = 0;
 String wakeId;
 
@@ -146,16 +146,19 @@ void hearAsk(bool first) {
     tell(Voice::Heard::GaveUp);
     return;
   }
-  sendAsk(text);
+  // Who said it, as Flash told from their voice: sent back with the turn, so a guest gets a
+  // guest's answers.
+  sendAsk(text, out["speaker"] | "");
 }
 
 // TEXT to Flash, in the robot's own chat, as something said aloud (what you said, or what an NFC
 // card asks); its reply comes back to be said.
-void sendAsk(const String& text) {
+void sendAsk(const String& text, const String& speaker) {
   JsonDocument send, sent;
   send["chat"] = Link::heardChat();
   send["text"] = text;
   send["voice"] = true;
+  if (speaker.length()) send["voice_note"]["speaker"] = speaker;
   if (!Link::post("/api/send", send, sent)) {
     tell(Voice::Heard::Failed, sent["error"] | "");
     return;

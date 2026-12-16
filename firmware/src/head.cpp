@@ -188,8 +188,8 @@ void Head::aim(float yaw, float pitch, float dt) {
     restYaw_ = restPitch_ = -1;
   }
   if (resting_) {
-    // Told to point somewhere else: power back on and go.
-    if (restYaw_ < 0 || abs(ys - restYaw_) > 3 || abs(ps - restPitch_) > 3) {
+    // Told to point somewhere else (or resting was switched off): power back on and go.
+    if (!restWhenStill_ || restYaw_ < 0 || abs(ys - restYaw_) > 3 || abs(ps - restPitch_) > 3) {
       wake();
       ys = yawCenter_ + int(yaw_ * STEPS_PER_DEGREE);
       ps = pitchLevel_ + pitchSign_ * int(pitch_ * STEPS_PER_DEGREE);
@@ -221,7 +221,7 @@ void Head::aim(float yaw, float pitch, float dt) {
     stillYaw_ = ys;
     stillPitch_ = ps;
     stillSince_ = millis();
-  } else if (millis() - stillSince_ >= REST_AFTER_MS) {
+  } else if (restWhenStill_ && millis() - stillSince_ >= REST_AFTER_MS) {
     rest(ys, ps);
   }
 }

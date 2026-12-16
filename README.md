@@ -81,7 +81,8 @@ notes on this kit, not a test on one.
 When its head has been still for about a second, the servos let go
 (torque off), so the motors draw nothing and make no high-pitched whine.
 Turn its head by hand while it rests and it powers back up and eases back
-to where it was looking.
+to where it was looking. The switch is "Rest its motors when still", in
+its settings and on the Flash Bot page.
 
 The rest of its body, all on the CoreS3's own I2C bus (GPIO 12 and 11)
 unless said: the Si12T touch panel along its head (0x68, front, middle and

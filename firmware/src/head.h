@@ -18,6 +18,8 @@ class Head {
   // Still for a moment with nothing to do: torque off, so the motors draw nothing and don't
   // whine. Moved by hand while it rests, it wakes and eases back to where it should point.
   bool resting() const { return resting_; }
+  // The setting (Rest its motors when still): off, the motors always hold the head.
+  void restWhenStill(bool on) { restWhenStill_ = on; }
   bool ok() const { return ok_; }
   // Where it is pointing now, degrees (eased, as last sent to the servos).
   float yaw() const { return yaw_; }
@@ -58,7 +60,7 @@ class Head {
   bool ok_ = false, relaxed_ = false;
   // Resting while still: where it was told to point, where it settled once let go (servo steps,
   // -1 until read), when it last moved, and when it next looks whether it was moved by hand.
-  bool resting_ = false;
+  bool resting_ = false, restWhenStill_ = true;
   int restYaw_ = -1, restPitch_ = -1, settledYaw_ = -1, settledPitch_ = -1;
   int stillYaw_ = -1, stillPitch_ = -1;
   uint32_t stillSince_ = 0, lookAt_ = 0;

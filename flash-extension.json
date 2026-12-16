@@ -221,6 +221,13 @@
       "help": "Its head follows you around and it looks for you when you're gone. Off, it rests where you usually are and turns there when you wake it by name."
     },
     {
+      "id": "rest_motors",
+      "label": "Rest its motors when still",
+      "type": "switch",
+      "default": true,
+      "help": "When its head has been still for about a second, its motors switch off, so they make no high-pitched whine and draw nothing. Turned by hand while resting, it turns back. Off, its motors always hold the head."
+    },
+    {
       "id": "find_faces",
       "label": "Find faces on this computer",
       "type": "switch",

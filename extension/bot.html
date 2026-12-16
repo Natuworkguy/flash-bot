@@ -274,6 +274,7 @@
     </div>
     <label class="keep" style="margin-top:12px"><input type="checkbox" id="follow"> Follow my face (off: it stays here, and turns here when you wake it by name)</label>
     <label class="keep" style="margin-top:8px"><input type="checkbox" id="home-learn"> Learn it from where it finds my face</label>
+    <label class="keep" style="margin-top:8px"><input type="checkbox" id="rest-motors"> Rest its motors when still (no whine; turned by hand, it turns back)</label>
   </div>
 
   <h2>Faces it knows</h2>
@@ -472,7 +473,7 @@ const ctx = $("#face").getContext("2d");
 
 // Settings a robot can keep of its own (its eyes, voice, sleep, lights, head): the rest are shared.
 const OWN_ABLE = ["eyes", "sleep", "screen_off", "wake_by", "asleep", "volume", "lights", "lights_off", "deep_sleep",
-  "night_camera", "greet_aloud", "follow", "home_learn", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
+  "night_camera", "greet_aloud", "follow", "home_learn", "rest_motors", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
 let robotsKnown = [];  // the paired robots, as Flash lists them
 let chosenRobot = "";  // the one this page is about (its id)
 let prefs = {};        // the "prefs" setting: {hide_face_menu, only_when_asked, robots: {id: {setting: value}}}
@@ -584,6 +585,7 @@ Flash.on("*", (e) => {
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-enrol") showEnrol(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "faces" && liveKey) showTags(e.data || {});
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "greet_aloud") $("#greet-aloud").checked = !!e.value;
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "rest_motors") $("#rest-motors").checked = e.value !== false;
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "lights_off") { lightsOff = String(e.value || "").split(",").filter(Boolean); showReactions(); }
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "lights") { $("#lights").value = e.value; $("#lights-n").textContent = e.value; }
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "cards" && !staleEcho("cards", e.value)
@@ -1109,6 +1111,7 @@ function irHeard(d) {
 }
 
 $("#greet-aloud").onchange = (e) => setting("greet_aloud", e.target.checked).catch((err) => Flash.toast(err.message));
+$("#rest-motors").onchange = (e) => setting("rest_motors", e.target.checked).catch((err) => Flash.toast(err.message));
 $("#volume").oninput = (e) => { $("#volume-n").textContent = e.target.value; };
 $("#volume").onchange = (e) => setting("volume", Number(e.target.value)).catch((err) => Flash.toast(err.message));
 
@@ -1286,6 +1289,7 @@ async function setEyeColour(hex) {
     $("#voice-out").checked = !!(mine && mine.values && mine.values.voice_out);
     $("#voice-in").checked = !!(mine && mine.values && mine.values.voice_in);
     $("#greet-aloud").checked = !!(mine && mine.values && mine.values.greet_aloud);
+    $("#rest-motors").checked = !(mine && mine.values && mine.values.rest_motors === false);
     showLimits(mine && mine.values && mine.values.prefs);
     const lit = mine && mine.values && typeof mine.values.lights === "number" ? mine.values.lights : 40;
     $("#lights").value = lit;

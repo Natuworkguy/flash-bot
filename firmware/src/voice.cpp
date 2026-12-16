@@ -1,5 +1,6 @@
 #include "voice.h"
 
+#include <HTTPClient.h>
 #include <M5Unified.h>
 
 #include "config.h"
@@ -25,6 +26,12 @@ void noteSpoke(const String& note) {
 }
 
 volatile uint8_t loudness = 200;  // the speaker's volume, 0..255
+
+// Music from Flash's own player (see voice.h). Under sayLock: musicPath, musicName.
+String musicPath, musicName;
+volatile int musicRate = 24000, musicVol = -1;
+volatile bool pendingMusic = false, musicWait = false, musicStopNow = false, musicOn = false, musicHolding = false,
+              pendingRelease = false;
 
 // The speaker on, the microphone off (they share one sound chip). False if it wouldn't start.
 bool speakerOn() {
@@ -69,7 +76,7 @@ bool waitForName() {
   int i = 0;
   M5.Mic.record(bufs[i], N, RATE);
   while (mode == Mode::Wake && !listenNow && !pendingSay && !pendingAsk && !pendingBeep && !pendingRing &&
-         pendingTune < 0) {
+         pendingTune < 0 && !(pendingMusic && !musicWait) && !pendingRelease) {
     if (held || wordOff) {
       delay(200);
       continue;
@@ -247,6 +254,99 @@ String speak(const String& text) {
   return "";
 }
 
+void tellFlash(const char* arg) {
+  JsonDocument body, out;
+  body["name"] = "music";
+  body["arg"] = arg;
+  Link::post("/api/command", body, out, 8000);
+}
+
+// Something else wants the sound chip: what it says or hears comes first.
+bool wanted() { return pendingSay || listenNow || pendingAsk || pendingRing || pendingBeep || pendingTune >= 0; }
+
+// Plays it as it comes, a couple of seconds kept in PSRAM against the Wi-Fi's hiccups, then queued a
+// slice at a time from the chip's own memory (as speech is, so the camera isn't starved).
+void musicNow() {
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  String path = musicPath;
+  pendingMusic = false;
+  musicStopNow = false;
+  xSemaphoreGive(sayLock);
+  uint32_t rate = musicRate;
+  constexpr size_t RING = 48000 * 2;  // two seconds at 24 kHz
+  constexpr size_t SLICE = 3000;      // samples: an eighth of a second
+  static uint8_t* ring = (uint8_t*)ps_malloc(RING);
+  static int16_t* slices[3] = {(int16_t*)heap_caps_malloc(SLICE * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                               (int16_t*)heap_caps_malloc(SLICE * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                               (int16_t*)heap_caps_malloc(SLICE * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)};
+  if (!ring || !slices[0] || !slices[1] || !slices[2]) {
+    noteSpoke("music: not enough memory to play it");
+    return;
+  }
+  HTTPClient http;
+  if (!Link::fetch(http, path)) {
+    noteSpoke("music: Flash didn't send the song");
+    return;
+  }
+  WiFiClient* in = http.getStreamPtr();
+  if (!speakerOn()) {
+    http.end();
+    micOn();
+    noteSpoke("music: my speaker wouldn't start");
+    return;
+  }
+  musicOn = true;
+  musicHolding = false;
+  if (musicVol >= 0) M5.Speaker.setChannelVolume(1, musicVol * 255 / 100);
+  size_t head = 0, tail = 0, fill = 0;
+  int next = 0;
+  bool started = false, interrupted = false;
+  uint32_t lastData = millis();
+  for (;;) {
+    if (musicStopNow) break;
+    if (wanted()) {
+      interrupted = true;
+      break;
+    }
+    int avail = in->available();
+    if (avail > 0 && fill < RING) {
+      size_t room = min(RING - fill, RING - head);
+      int n = in->read(ring + head, min((size_t)avail, room));
+      if (n > 0) {
+        head = (head + n) % RING;
+        fill += n;
+        lastData = millis();
+      }
+    }
+    bool ended = !in->connected() && !in->available();
+    if (!started && (fill >= RING / 2 || ended)) started = true;
+    if (started && M5.Speaker.isPlaying(1) < 2 && (fill >= SLICE * 2 || (ended && fill >= 2))) {
+      size_t bytes = min(fill, SLICE * 2) & ~(size_t)1;
+      uint8_t* to = (uint8_t*)slices[next];
+      size_t first = min(bytes, RING - tail);
+      memcpy(to, ring + tail, first);
+      if (bytes > first) memcpy(to + first, ring, bytes - first);
+      tail = (tail + bytes) % RING;
+      fill -= bytes;
+      M5.Speaker.playRaw(slices[next], bytes / 2, rate, false, 1, 1);
+      mouthLevel = 0;  // music isn't its voice: the mouth stays still
+      next = (next + 1) % 3;
+      continue;
+    }
+    if (ended && fill < 2 && !M5.Speaker.isPlaying(1)) break;  // the song is over
+    if (!ended && millis() - lastData > 8000) break;            // Flash stopped sending
+    delay(avail > 0 ? 1 : 4);
+  }
+  M5.Speaker.stop(1);
+  http.end();
+  musicOn = false;
+  micOn();
+  if (interrupted) {
+    musicHolding = true;
+    tellFlash("hold");
+  }
+}
+
 // The speaker test: two tones, then back to listening.
 void beepNow() {
   if (!speakerOn()) {
@@ -389,6 +489,18 @@ void voiceTask(void*) {
       hearAsk(listenFirst);
       continue;
     }
+    if (pendingRelease) {
+      pendingRelease = false;
+      if (musicHolding) {
+        musicHolding = false;
+        tellFlash("release");
+      }
+      continue;
+    }
+    if (pendingMusic && !musicWait) {
+      musicNow();
+      continue;
+    }
     if (waitForName()) tell(Voice::Heard::Woke);
   }
 }
@@ -473,5 +585,40 @@ void wakeWord(bool on) { wordOff = !on; }
 void volume(int percent) {
   loudness = constrain(percent, 0, 100) * 255 / 100;
   M5.Speaker.setVolume(loudness);  // now, if it is already playing
+}
+
+void music(const String& path, int rate, const String& title, int volume, bool wait) {
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  musicPath = path;
+  musicName = title;
+  xSemaphoreGive(sayLock);
+  musicRate = constrain(rate, 8000, 48000);
+  if (volume >= 0) musicVol = constrain(volume, 0, 100);
+  musicHolding = false;
+  musicWait = wait;
+  musicStopNow = musicOn;  // a song playing gives way to this one
+  pendingMusic = true;
+}
+void musicStart() { musicWait = false; }
+void musicStop() {
+  pendingMusic = false;
+  musicWait = false;
+  musicStopNow = true;
+}
+void musicVolume(int percent) {
+  musicVol = constrain(percent, 0, 100);
+  M5.Speaker.setChannelVolume(1, musicVol * 255 / 100);
+}
+bool musicPlaying() { return musicOn || pendingMusic; }
+bool musicWaiting() { return pendingMusic && musicWait; }
+bool musicHeld() { return musicHolding; }
+void musicRelease() {
+  if (musicHolding) pendingRelease = true;
+}
+String musicTitle() {
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  String name = musicPlaying() ? musicName : String("");
+  xSemaphoreGive(sayLock);
+  return name;
 }
 }  // namespace Voice

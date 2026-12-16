@@ -402,6 +402,17 @@ bool post(const char* path, JsonDocument& body, JsonDocument& out, uint32_t time
   return true;
 }
 
+bool fetch(HTTPClient& http, const String& path, uint32_t timeoutMs) {
+  http.begin(server + path);
+  headers(http);
+  http.setTimeout(timeoutMs);
+  int status = http.GET();
+  answered(status);
+  if (status == 200) return true;
+  http.end();
+  return false;
+}
+
 String b64(const uint8_t* data, size_t n) {
   size_t room = 0;
   mbedtls_base64_encode(nullptr, 0, &room, data, n);

@@ -558,6 +558,7 @@ function showStatus(s) {
     + (s.stream === false ? " It isn't hearing Flash: its link for news from Flash is down, so moves, settings and replies can't reach it."
        : s.stream ? ` Hearing Flash (${s.events} messages so far).` : "")
     + (s.signal ? ` Last move or signal it got: ${s.signal}, ${s.signal_ago} s ago.` : s.built ? " It hasn't had a move or signal from Flash since it started." : "")
+    + (s.music ? ` ${s.music_held ? "Holding" : "Playing"} ${s.music}${s.music_held ? " while you talk" : ""}.` : "")
     + (s.timers && s.timers.length ? " Timers: " + s.timers.map(t => `${t.label} in ${t.left >= 3600 ? Math.round(t.left / 360) / 10 + " h" : Math.ceil(t.left / 60) + " min"}`).join(", ") + "." : "");
   $("#keep").checked = !!s.held;
   // Whether this computer's face finder is running (it is when the robot says the faces come from here).

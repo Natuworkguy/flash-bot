@@ -54,6 +54,14 @@ and run `scripts/bot.sh flash`.
 - It finds your face with its own camera, on the robot: skin-coloured pixels
   in a small picture. Nothing from the camera leaves the robot.
 
+A smart speaker too: "Hey Flash, play Blue in Green" said to it plays on
+its own speaker, from Flash's own player on your computer (your own music,
+radio, or YouTube with yt-dlp installed). It can't hear its wake word while
+it plays (its microphone and speaker share one chip), so tap its screen to
+talk: the music holds, and carries on from the same place when you're done.
+Flash can send music to it from anywhere ("play it on Flash Bot"), and move
+it to the computer or AirPlay speakers.
+
 Like an assistant in the room: with **Say hello aloud** on, the first time it
 sees you of a morning it briefs you out loud (what's on today, what's waiting),
 and Flash can **announce** something on every robot in the house at once

@@ -48,4 +48,19 @@ void hold(bool on);
 void wakeWord(bool on);
 // How loud its speaker is, 0 to 100 (its Volume setting).
 void volume(int percent);
+
+// Music from Flash's own player: 16-bit mono PCM at RATE, fetched from Flash at PATH (its key in it).
+// WAIT: it waits for start() (Flash's reply to "play ..." is said first), else it starts now. It
+// can't hear while it plays (the mic and speaker share one chip): anything it has to say or hear
+// stops it, and Flash is told to hold the song, until release().
+void music(const String& path, int rate, const String& title, int volume, bool wait);
+void musicStart();
+void musicStop();
+// The music's own volume, 0 to 100 (its speaker's Volume setting is over it).
+void musicVolume(int percent);
+bool musicPlaying();   // playing, or about to
+bool musicWaiting();   // waiting for start()
+bool musicHeld();      // stopped to talk: Flash holds the song
+void musicRelease();   // the talk is over: Flash plays it on from where it was
+String musicTitle();
 }  // namespace Voice

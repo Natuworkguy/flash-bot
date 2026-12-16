@@ -4,6 +4,7 @@
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <HTTPClient.h>
 
 // One thing Flash said happened, kept small for the robot.
 struct Event {
@@ -68,6 +69,9 @@ String heardChat();
 
 // A POST to Flash with BODY; the answer in OUT. False, with why in OUT["error"], when it failed.
 bool post(const char* path, JsonDocument& body, JsonDocument& out, uint32_t timeoutMs = 20000);
+// A GET of PATH from Flash, with its key: true once Flash answered 200, the body then waiting in
+// HTTP's stream (music to play, as it comes). End it with http.end().
+bool fetch(HTTPClient& http, const String& path, uint32_t timeoutMs = 10000);
 // Base64 for sound, both ways.
 String b64(const uint8_t* data, size_t n);
 size_t unb64(const String& text, uint8_t* out, size_t room);

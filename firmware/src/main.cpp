@@ -44,6 +44,9 @@ static bool screenOff = false;  // "Screen off" from its menu: dark until touche
 // From asking until Flash's turn is over: everything it says on the way is spoken, what it says
 // before using a tool as well as the answer after.
 static bool waitingReply = false, spokeThisTurn = false;
+// When Flash last sent a song to play (it waits for Flash's reply to be said first, at most a while).
+static uint32_t musicAsked = 0;
+constexpr uint32_t MUSIC_WAITS_MS = 25000;
 static uint32_t listenAt = 0;  // voice mode: when to listen again after a reply
 static bool listenOnce = false;  // Face ID for someone new: after Flash asks their name, it listens for it
 
@@ -380,6 +383,8 @@ static void sendStatus() {
   data["events"] = Link::eventsSeen();
   data["signal"] = lastSignal;
   data["signal_ago"] = lastSignalAt ? (millis() - lastSignalAt) / 1000 : -1;
+  data["music"] = Voice::musicTitle();
+  data["music_held"] = Voice::musicHeld();
   JsonArray list = data["timers"].to<JsonArray>();
   for (int i = 0; i < timerCount; i++) {
     JsonObject one = list.add<JsonObject>();
@@ -1208,7 +1213,8 @@ static void onEvent(const Event& e) {
     else if (!strcmp(e.id, "say") || !strcmp(e.id, "hush") || !strcmp(e.id, "camera") ||
              !strcmp(e.id, "look") || !strcmp(e.id, "emote") || !strcmp(e.id, "servo") || !strcmp(e.id, "beep") ||
              !strcmp(e.id, "timer") || !strcmp(e.id, "timers-off") || !strcmp(e.id, "show") ||
-             !strcmp(e.id, "home-here") || !strcmp(e.id, "home") || !strcmp(e.id, "listen") || !strcmp(e.id, "focus")) {
+             !strcmp(e.id, "home-here") || !strcmp(e.id, "home") || !strcmp(e.id, "listen") || !strcmp(e.id, "focus") ||
+             !strcmp(e.id, "music") || !strcmp(e.id, "music-stop") || !strcmp(e.id, "music-volume")) {
       JsonDocument data;
       deserializeJson(data, e.text);
       if (!strcmp(e.id, "listen")) {
@@ -1249,6 +1255,20 @@ static void onEvent(const Event& e) {
             Viewer::expectPicture(data["key"] | "");
           }
         }
+      } else if (!strcmp(e.id, "music")) {
+        // A song from Flash's own player. Asked for just now, Flash's reply ("Playing ...") is said
+        // first; then it plays, and stops listening for more (it can't hear while it plays).
+        if (!mood.held()) {
+          Voice::music(data["path"] | "", data["rate"] | 24000, data["title"] | "", data["volume"] | -1,
+                       waitingReply || Voice::speaking());
+          musicAsked = millis();
+          statusWanted = true;
+        }
+      } else if (!strcmp(e.id, "music-stop")) {
+        Voice::musicStop();
+        statusWanted = true;
+      } else if (!strcmp(e.id, "music-volume")) {
+        Voice::musicVolume(data["volume"] | 70);
       } else if (!strcmp(e.id, "timer")) {
         addTimer(data["seconds"] | 0.0f, data["label"] | "", data["alarm"] | false);
         statusWanted = true;
@@ -1567,8 +1587,9 @@ void loop() {
   } else if (touch.wasClicked() && mood.asking().length() && face.answerAt(touch.x, touch.y)) {
     answer(face.answerAt(touch.x, touch.y), t);
     touchLatched = false;
-  } else if (touch.wasClicked() && wakeByTap && !mood.held() && mood.state() != State::Listening &&
-             mood.state() != State::Speaking) {
+  } else if (touch.wasClicked() && (wakeByTap || Voice::musicPlaying()) && !mood.held() &&
+             mood.state() != State::Listening && mood.state() != State::Speaking) {
+    // (Playing music it can't hear its wake word, so a tap always does: the music holds meanwhile.)
     // Woken with a tap instead of its wake word: it wakes, turns to where you usually are, and
     // listens, as it does for its name.
     mood.wake(t);
@@ -1701,6 +1722,20 @@ void loop() {
   if (Link::talkChat().length() && !mood.voice() && !waitingReply && !Voice::speaking() &&
       mood.state() != State::Listening)
     Link::setTalkChat("");
+  // A song asked for: once Flash's reply is said, it plays, and the conversation is over.
+  if (Voice::musicWaiting() && !Voice::speaking() &&
+      (!waitingReply || millis() - musicAsked > MUSIC_WAITS_MS)) {
+    Voice::musicStart();
+    listenAt = 0;
+    listenOnce = false;
+    if (mood.voice()) mood.voiceOff(t);
+    String song = Voice::musicTitle();
+    if (song.length()) mood.status({"notify", "Playing", song}, t);
+  }
+  // Stopped to talk to you: the song carries on once the talk is over.
+  if (Voice::musicHeld() && !mood.voice() && !waitingReply && !Voice::speaking() && !listenAt &&
+      mood.state() != State::Listening && !Voice::ringing())
+    Voice::musicRelease();
   if (listenAt && millis() >= listenAt) {
     listenAt = 0;
     if (mood.voice() || listenOnce) Voice::listen();

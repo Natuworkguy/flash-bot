@@ -316,7 +316,9 @@ String pair(const String& wifi, const String& password, const String& address, c
 String serialLine;
 
 String serialSetup() {
-  while (Serial.available()) {
+  // available() is -1 (not 0) when the USB port was never started: "while (Serial.available())"
+  // then never ended, and its face never came up. A few hundred characters a pass at most, too.
+  for (int read = 0; read < 512 && Serial.available() > 0; read++) {
     char c = Serial.read();
     if (c != '\n') {
       if (c != '\r' && serialLine.length() < 1024) serialLine += c;

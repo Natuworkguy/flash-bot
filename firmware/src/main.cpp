@@ -1478,6 +1478,10 @@ static void checkFromDeepSleep() {
 }
 
 void setup() {
+  // Its USB serial port, for Set up over USB and what it says while starting. Writes never wait for
+  // a computer to read them, so a cable with nothing listening can't slow it down.
+  Serial.setTxTimeoutMs(0);
+  Serial.begin(115200);
   auto cfg = M5.config();
   cfg.internal_mic = true;
   cfg.internal_spk = true;

@@ -1489,7 +1489,8 @@ function showInstall(d, how = installHow) {
     log.hidden = false;
     // A failure says its last lines at once; while working, one line at a time.
     log.textContent = d.state === "failed" ? d.line : (log.textContent + "\n" + d.line).split("\n").slice(-40).join("\n").trim();
-    log.scrollTop = log.scrollHeight;
+    // A failure opens on the compiler's own error, which comes first.
+    log.scrollTop = d.state === "failed" ? 0 : log.scrollHeight;
   }
   if (d.state === "done") Flash.toast(d.step);
 }

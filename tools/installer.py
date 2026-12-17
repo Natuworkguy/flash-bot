@@ -67,7 +67,7 @@ def tell(state: str, step: str = "", line: str = "", percent: int = -1, *, topic
     """How the install is going, to the Flash Bot page."""
 
     try:
-        bot.signal(topic, state=state, step=step, line=line[-200:], percent=percent)
+        bot.signal(topic, state=state, step=step, line=line[-2000:], percent=percent)
     except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
         # In its log, for the page to find when it hears nothing.
         print(time.strftime("%H:%M:%S"), f"Couldn't tell the Flash Bot page how it's going ({exc}).", flush=True)
@@ -97,6 +97,24 @@ def platformio(report=None) -> list[str]:
     return [str(python), "-m", "platformio"]
 
 
+# A compiler's or linker's error line: "src/link.cpp:459:29: error: ...", "undefined reference to ...".
+ERROR = re.compile(r"(?:^|\s)(?:fatal )?error:|undefined reference to|\*\*\* \[.*\] Error", re.IGNORECASE)
+
+
+def short(line: str) -> str:
+    """An error line with the path cut to the firmware's own: "src/link.cpp:459:29: error: ..."."""
+
+    at = line.find(str(FIRMWARE))
+    return line[at + len(str(FIRMWARE)) + 1:] if at >= 0 else line
+
+
+def first_error(lines: list[str]) -> str:
+    """What to say first when the build stopped: the compiler's first error, or the usual words."""
+
+    found = next((line for line in lines if re.search(r"(?:fatal )?error:|undefined reference", line, re.IGNORECASE)), "")
+    return f"The firmware didn't build: {found}" if found else "The build stopped. The last of what it said is below."
+
+
 def build(pio: list[str], upload: bool) -> tuple[bool, list[str]]:
     """PlatformIO on the firmware: built (and with UPLOAD, written over USB), saying how it goes. (ok, last lines)."""
 
@@ -106,11 +124,14 @@ def build(pio: list[str], upload: bool) -> tuple[bool, list[str]]:
         errors="replace", env={**os.environ, "PLATFORMIO_NO_ANSI": "1", "PYTHONUNBUFFERED": "1"})
     step, said = "Building the firmware", 0.0
     tail: list[str] = []
+    errors: list[str] = []
     for raw in process.stdout:
         line = raw.strip()
         if not line:
             continue
         tail = (tail + [line])[-12:]
+        if ERROR.search(line) and len(errors) < 8:
+            errors.append(short(line))
         was = step
         for pattern, name in STEPS:
             if pattern.search(line):
@@ -120,6 +141,9 @@ def build(pio: list[str], upload: bool) -> tuple[bool, list[str]]:
             tell("working", step, line, int(written.group(1)) if written else -1)
             said = time.monotonic()
     process.wait()
+    if process.returncode != 0 and errors:
+        # The compiler's own words first: the tail only says which file stopped it.
+        return False, errors + ["", *tail[-4:]]
     return process.returncode == 0, tail
 
 
@@ -288,7 +312,7 @@ def install_wifi() -> None:
             pass  # a Flash from before this: the robot must be awake
         ok, tail = build(platformio(), upload=False)
         if not ok or not BUILT.exists():
-            tell("failed", "The build stopped. The last of what it said is below.", "\n".join(tail))
+            tell("failed", first_error(tail), "\n".join(tail))
             return
         if not pull(where, asked):
             send(BUILT.read_bytes(), where)
@@ -373,7 +397,7 @@ def install() -> None:
                 hint = ("Couldn't find the robot. Plug it into this computer over USB-C (a data cable, not "
                         "charge-only), and close anything else using it, like a serial monitor.")
             else:
-                hint = "The build stopped. The last of what it said is below."
+                hint = first_error(tail)
             tell("failed", hint, text)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         tell("failed", str(exc))

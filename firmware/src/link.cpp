@@ -456,7 +456,7 @@ bool wakeWanted(String& why, long& ago) {
   HTTPClient http;
   if (!fetch(http, "/api/wake", 6000)) return false;
   JsonDocument doc;
-  bool bad = deserializeJson(doc, http.getStream());
+  bool bad = static_cast<bool>(deserializeJson(doc, http.getStream()));
   http.end();
   if (bad || !(doc["wake"] | false)) return false;
   why = doc["why"] | "";

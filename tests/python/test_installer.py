@@ -405,3 +405,34 @@ def test_set_up_over_usb_with_no_robot_plugged_in(usb_robot, monkeypatch):
     monkeypatch.setattr(installer, "usb_port", none)
     installer.usb_setup("k1")
     assert reports[-1] == ("report", "failed", "No compatible USB device found.")
+
+
+def test_a_failed_build_shows_the_compilers_error_first(monkeypatch):
+    import io
+
+    import installer
+
+    said = [
+        "Compiling .pio/build/stackchan/src/link.cpp.o",
+        f"{installer.FIRMWARE}/src/link.cpp:459:29: error: cannot convert 'DeserializationError' to 'bool'",
+        "Compiling .pio/build/stackchan/src/ota.cpp.o",
+        "*** [.pio/build/stackchan/src/link.cpp.o] Error 1",
+        "========================= [FAILED] Took 22.57 seconds =========================",
+    ]
+
+    class Run:
+        returncode = 1
+
+        def __init__(self, *a, **k):
+            self.stdout = io.StringIO("\n".join(said) + "\n")
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr(installer.subprocess, "Popen", Run)
+    monkeypatch.setattr(installer, "tell", lambda *a, **k: None)
+    ok, lines = installer.build(["pio"], upload=False)
+    assert not ok
+    assert lines[0] == "src/link.cpp:459:29: error: cannot convert 'DeserializationError' to 'bool'"
+    assert installer.first_error(lines) == (
+        "The firmware didn't build: src/link.cpp:459:29: error: cannot convert 'DeserializationError' to 'bool'")

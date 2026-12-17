@@ -358,6 +358,13 @@ static bool booting(uint32_t part) {
   return part != bootSkip;
 }
 
+// Once started: where its loop is, and whether it has drawn its face yet. Its face not drawn within
+// LOOP_GIVE_UP_MS of starting, it says on its screen and over USB where its loop is stuck.
+static volatile const char* loopAt = "";
+static volatile bool drewFace = false;
+constexpr uint32_t LOOP_GIVE_UP_MS = 20000;
+#define LOOP_AT(where) (loopAt = (where))
+
 // Watches the start: stuck for BOOT_GIVE_UP_MS, it notes the part and restarts without it.
 static void bootGuard(void*) {
   const uint32_t started = millis();
@@ -368,6 +375,16 @@ static void bootGuard(void*) {
       bootStuckAt = bootStep;
       delay(50);
       ESP.restart();
+    }
+    delay(500);
+  }
+  const uint32_t ready = millis();
+  while (!drewFace) {
+    if (millis() - ready > LOOP_GIVE_UP_MS) {
+      const char* where = (const char*)loopAt;
+      Serial.printf("Stuck after starting, in %s\n", where);
+      face.message("Flash Bot", String("I'm stuck in ") + where + ". Hold my screen to open my menu.");
+      break;
     }
     delay(500);
   }
@@ -1683,11 +1700,13 @@ static void powerTick(float t) {
 }
 
 void loop() {
+  LOOP_AT("reading my screen and buttons");
   M5.update();
   float t = now();
 
   // Set up again from Flash over USB (a new Wi-Fi, or a new Flash): paired, it restarts. Didn't
   // work: its face says why, and it restarts on what it had.
+  LOOP_AT("listening on my USB cable");
   String fromUsb = Link::serialSetup();
   if (fromUsb.length()) {
     face.message("Couldn't pair", fromUsb);
@@ -1758,8 +1777,11 @@ void loop() {
     if (mood.state() == State::Idle || mood.state() == State::Sleep || mood.state() == State::Happy) mood.touch(t);
   }
 
+  LOOP_AT("my body's lights and touch panel");
   bodyTick(t);
+  LOOP_AT("my sounds");
   cueTick(t);
+  LOOP_AT("my voice");
 
   // A pat on top: asleep, it wakes; idle, it is happy. The head must be still for a light one
   // (asleep its servos have let go), so its own moving is not taken for one.
@@ -1813,7 +1835,9 @@ void loop() {
     yawAt = head.position(SERVO_YAW);
     pitchAt = head.position(SERVO_PITCH);
   }
+  LOOP_AT("checking my battery and motors");
   powerTick(t);
+  LOOP_AT("hearing Flash");
 
   // What Flash is doing.
   Event e;
@@ -1822,6 +1846,7 @@ void loop() {
 
   // What it heard.
   String said;
+  LOOP_AT("what I heard");
   switch (Voice::next(said)) {
     case Voice::Heard::Woke:
       mood.wake(t);
@@ -1943,6 +1968,7 @@ void loop() {
   }
 
   // About 30 frames a second: the face, and the head after it.
+  LOOP_AT("drawing my face");
   if (millis() - lastFrame >= 33) {
     float dt = (millis() - lastFrame) / 1000.0f;
     lastFrame = millis();
@@ -2130,4 +2156,5 @@ void loop() {
   }
   sleptBeforeReset = mood.state() == State::Sleep;
   delay(2);
+  drewFace = true;  // once round: its face is drawn from here on
 }

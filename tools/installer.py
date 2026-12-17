@@ -115,11 +115,13 @@ def first_error(lines: list[str]) -> str:
     return f"The firmware didn't build: {found}" if found else "The build stopped. The last of what it said is below."
 
 
-def build(pio: list[str], upload: bool) -> tuple[bool, list[str]]:
-    """PlatformIO on the firmware: built (and with UPLOAD, written over USB), saying how it goes. (ok, last lines)."""
+def build(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]]:
+    """PlatformIO on the firmware: built (and with UPLOAD, written over USB to PORT), saying how it goes.
+    (ok, last lines)."""
 
     process = subprocess.Popen(  # nosec B603 -- PlatformIO, on the firmware in this extension
-        [*pio, "run", *(["-t", "upload"] if upload else []), "-d", str(FIRMWARE)],
+        [*pio, "run", *(["-t", "upload"] if upload else []), *(["--upload-port", port] if port else []),
+         "-d", str(FIRMWARE)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
         errors="replace", env={**os.environ, "PLATFORMIO_NO_ANSI": "1", "PYTHONUNBUFFERED": "1"})
     step, said = "Building the firmware", 0.0
@@ -387,7 +389,11 @@ def install() -> None:
             tell("failed", "The firmware isn't in this copy of Flash Bot", "Update the Flash Bot extension.")
             return
         tell("working", "Getting ready")
-        ok, tail = build(platformio(), upload=True)
+        pio = platformio()
+        # Only the robot's own port: left to itself, the upload takes the first serial port it finds,
+        # which can be a game controller or another board.
+        tell("working", "Finding the robot")
+        ok, tail = build(pio, upload=True, port=usb_port(pio))
         if ok:
             tell("done", "Installed. The robot is restarting.")
         else:
@@ -417,7 +423,8 @@ def usb_port(pio: list[str]) -> str:
         raise RuntimeError("No compatible USB device found. Connect the robot with a data cable. "
                            "If it still doesn't appear, hold its reset button until the green light comes on.")
     if len(ports) != 1:
-        raise RuntimeError("More than one compatible USB device found. Unplug the others and try again.")
+        raise RuntimeError(f"More than one robot-like USB device is plugged in ({', '.join(ports)}). "
+                           "Unplug the ones that aren't Flash Bot and try again.")
     return ports[0]
 
 

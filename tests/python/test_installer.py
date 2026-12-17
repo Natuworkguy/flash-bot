@@ -436,3 +436,33 @@ def test_a_failed_build_shows_the_compilers_error_first(monkeypatch):
     assert lines[0] == "src/link.cpp:459:29: error: cannot convert 'DeserializationError' to 'bool'"
     assert installer.first_error(lines) == (
         "The firmware didn't build: src/link.cpp:459:29: error: cannot convert 'DeserializationError' to 'bool'")
+
+
+def test_install_writes_only_to_the_robots_port(monkeypatch):
+    import installer
+
+    seen = {}
+    monkeypatch.setattr(installer, "platformio", lambda *a: ["pio"])
+    monkeypatch.setattr(installer, "usb_port", lambda pio: "/dev/cu.usbmodem1")
+    monkeypatch.setattr(installer, "tell", lambda *a, **k: None)
+
+    def build(pio, upload, port=""):
+        seen["port"] = port
+        return True, []
+
+    monkeypatch.setattr(installer, "build", build)
+    installer.install()
+    assert seen["port"] == "/dev/cu.usbmodem1"
+
+
+def test_usb_port_never_takes_another_device(monkeypatch):
+    import installer
+
+    listed = [{"port": "/dev/cu.usbmodem9", "hwid": "USB VID:PID=054C:0CE6 SER=controller"},
+              {"port": "/dev/cu.usbmodem1", "hwid": "USB VID:PID=303A:1001 SER=robot"}]
+
+    class Done:
+        stdout = installer.json.dumps(listed)
+
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Done)
+    assert installer.usb_port(["pio"]) == "/dev/cu.usbmodem1"

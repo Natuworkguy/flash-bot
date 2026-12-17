@@ -84,7 +84,7 @@ void take(const String& line) {
   eventsRead = eventsRead + 1;
   // Most events are a reply streaming in a token at a time: passed over before any parsing.
   static const char* wanted[] = {"\"busy\"", "\"notify\"", "\"ask\"", "\"ping\"", "\"assistant\"", "\"chats\"",
-                                 "\"extension-setting\"", "\"extension-signal\"", "\"voice-state\""};
+                                 "\"extension-setting\"", "\"extension-signal\"", "\"voice-state\"", "\"clock\""};
   bool any = false;
   for (const char* w : wanted) any |= line.indexOf(String("\"type\": ") + w) >= 0;
   if (!any) return;
@@ -103,6 +103,14 @@ void take(const String& line) {
   if (!strcmp(e.type, "extension-signal")) {
     e.text = "";
     serializeJson(doc["data"], e.text);
+  }
+  // Flash's timers and alarms changed: the first one ringing (id, title, kind) and how many ring.
+  if (!strcmp(e.type, "clock")) {
+    JsonArray ringing = doc["ringing"].as<JsonArray>();
+    e.busy = ringing.size() > 0;
+    strlcpy(e.id, ringing.size() ? (ringing[0]["id"] | "") : "", sizeof e.id);
+    e.title = ringing.size() ? (ringing[0]["title"] | "") : "";
+    e.text = String(ringing.size()) + (ringing.size() ? String(" ") + (ringing[0]["kind"] | "timer") : "");
   }
   // Where Flash's voice mode is, and why when paused ("music").
   if (!strcmp(e.type, "voice-state")) {

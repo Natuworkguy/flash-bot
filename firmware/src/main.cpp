@@ -26,6 +26,7 @@
 #include "onboard.h"
 #include "ota.h"
 #include "player.h"
+#include "ring.h"
 #include "remote.h"
 #include "mood.h"
 #include "menu.h"
@@ -895,7 +896,8 @@ static void bodyTick(float t) {
       if (lit(L_PETTING)) Body::show(Body::Glow::Breathe, 0xffc48a, 3);
       break;
     case Body::Touch::Tap:
-      if (Voice::ringing()) Voice::stopRinging();
+      if (Ring::active()) Ring::quieted();
+      else if (Voice::ringing()) Voice::stopRinging();
       else if (mood.state() == State::Sleep || mood.state() == State::Idle || mood.state() == State::Happy) mood.touch(t);
       break;
     case Body::Touch::None:
@@ -1129,6 +1131,17 @@ static void onEvent(const Event& e) {
     if (mine && !e.busy && waitingReply) {
       waitingReply = false;
       if (!spokeThisTurn && !Voice::speaking()) mood.spoke(t);
+    }
+  }
+  // Flash's timers and alarms: one ringing has its own screen until it is stopped anywhere.
+  else if (type == "clock") {
+    String how = e.text;
+    int space = how.indexOf(' ');
+    int n = how.toInt();
+    Ring::heard(e.id, e.title, space > 0 ? how.substring(space + 1) : String("timer"), n);
+    if (n > 0) {
+      screenOff = false;
+      mood.wake(t);
     }
   }
   // Flash's voice mode, on any screen: paused shows as a pill until it listens again or ends.
@@ -1766,6 +1779,9 @@ void loop() {
   Player::tick(Voice::musicStartedMs());
   if (Menu::active() || FacePick::active()) {
     // The menu (or Face ID's picker) has the screen: its touches are its own.
+  } else if (Ring::active() && Ring::touch(touch)) {
+    // Flash's timer ringing: its Stop and Snooze.
+    touchLatched = false;
   } else if (Player::showing(faceFirst) && !screenOff && Player::touch(touch, talk)) {
     // Its player: the presses go to Flash. Talk listens, as its name does (the music holds).
     if (talk && !mood.held()) {
@@ -1821,7 +1837,10 @@ void loop() {
   {
     State s = mood.state();
     bool still = s == State::Sleep;
-    if (Voice::ringing() && patted(false)) Voice::stopRinging();
+    if (Voice::ringing() && patted(false)) {
+      Voice::stopRinging();
+      Ring::quieted();
+    }
     // Just dozed off: its own head nodding down jolts it like a pat, and woke it straight back up.
     // (and as its servos let go, two seconds in, its head settling does the same).
     else if (s == State::Sleep && mood.stateAge(t) < 6) patted(still);  // read, and let pass
@@ -2151,6 +2170,11 @@ void loop() {
         // Learning someone's face: the ring and the arrow over what it sees, instead of its face.
         Camera::previewOn(true);
         Enrol::draw(face.canvas(), face.eyeColour());
+        face.present();
+      } else if (Ring::active()) {
+        // A timer or alarm of Flash's ringing: its name, Stop and Snooze, instead of its face.
+        Camera::previewOn(false);
+        Ring::draw(face.canvas(), face.eyeColour(), t);
         face.present();
       } else if (Player::showing(mood.state() == State::Listening || mood.state() == State::Speaking ||
                                  Voice::speaking() || mood.asking().length() || face.showingArt())) {

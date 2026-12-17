@@ -84,7 +84,7 @@ void take(const String& line) {
   eventsRead = eventsRead + 1;
   // Most events are a reply streaming in a token at a time: passed over before any parsing.
   static const char* wanted[] = {"\"busy\"", "\"notify\"", "\"ask\"", "\"ping\"", "\"assistant\"", "\"chats\"",
-                                 "\"extension-setting\"", "\"extension-signal\""};
+                                 "\"extension-setting\"", "\"extension-signal\"", "\"voice-state\""};
   bool any = false;
   for (const char* w : wanted) any |= line.indexOf(String("\"type\": ") + w) >= 0;
   if (!any) return;
@@ -103,6 +103,11 @@ void take(const String& line) {
   if (!strcmp(e.type, "extension-signal")) {
     e.text = "";
     serializeJson(doc["data"], e.text);
+  }
+  // Where Flash's voice mode is, and why when paused ("music").
+  if (!strcmp(e.type, "voice-state")) {
+    strlcpy(e.id, doc["state"] | "", sizeof e.id);
+    e.title = doc["why"] | "";
   }
   if (!strcmp(e.type, "chats")) {
     titlesStale = true;

@@ -1131,6 +1131,13 @@ static void onEvent(const Event& e) {
       if (!spokeThisTurn && !Voice::speaking()) mood.spoke(t);
     }
   }
+  // Flash's voice mode, on any screen: paused shows as a pill until it listens again or ends.
+  else if (type == "voice-state") {
+    String state = e.id;
+    String note = state == "paused" ? (e.title == "music" ? "Voice paused for music" : "Voice mode paused") : "";
+    face.setVoiceNote(note);
+    Player::setVoiceNote(note);
+  }
   else if (type == "notify") mood.status({"notify", e.title.length() ? e.title : String("Flash"), e.text}, t);
   else if (type == "ask") mood.status({"ask", keyOnly ? "Flash asks: tap your key" : "Flash asks", e.text.substring(0, e.text.indexOf('\n') < 0 ? e.text.length() : e.text.indexOf('\n')), String(e.id)}, t);
   else if (type == "answered") mood.answered(String(e.id), t);

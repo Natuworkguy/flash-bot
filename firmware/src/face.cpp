@@ -103,6 +103,7 @@ void Face::draw(const Pose& p) {
   // Its camera is being watched: a red light top left, as a webcam has, for as long as it is.
   if (watched_) sprite_.fillSmoothCircle(18, 18, 5, rgb(0xe5, 0x48, 0x4d));
   if (countdown_.length() && !p.card) timerPill();
+  if (voiceNote_.length() && !p.card) voicePill();
   sprite_.pushSprite(0, 0);
 }
 
@@ -441,6 +442,19 @@ void Face::timerPill() {
   sprite_.drawWideLine(x + 18, 22, x + 20.5f, 23.5f, 1.5f, ASK);
   sprite_.setTextColor(EYE);
   sprite_.drawString(countdown_, x + 32, 23);
+  sprite_.setFont(nullptr);
+}
+
+// Voice mode's line, in a pill at the bottom left with the face's own edge: a pause mark, then the words.
+void Face::voicePill() {
+  sprite_.setFont(&fonts::FreeSans9pt7b);
+  sprite_.setTextDatum(textdatum_t::middle_left);
+  int tw = sprite_.textWidth(voiceNote_), w = tw + 40, h = 26, x = 14, y = FACE_H - 14 - h;
+  sprite_.fillSmoothRoundRect(x, y, w, h, h / 2, CARD);
+  sprite_.fillSmoothRoundRect(x + 12, y + 8, 3, 10, 1, ASK);
+  sprite_.fillSmoothRoundRect(x + 18, y + 8, 3, 10, 1, ASK);
+  sprite_.setTextColor(CARD_SUB);
+  sprite_.drawString(voiceNote_, x + 30, y + h / 2 + 1);
   sprite_.setFont(nullptr);
 }
 

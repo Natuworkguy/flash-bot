@@ -17,7 +17,7 @@ struct Ask {
 };
 QueueHandle_t asks = nullptr;
 
-String title, artist;
+String title, artist, voiceNote;
 float position = 0, duration = 0;  // seconds, POSITION as of AT
 uint32_t at = 0;
 bool paused = false, canNext = false, canSeek = false, hidden = false, playing = false;
@@ -173,6 +173,7 @@ void state(JsonDocument& d) {
   if (!playing) hidden = false;
 }
 
+void setVoiceNote(const String& text) { voiceNote = text; }
 bool showing(bool talking) { return playing && !hidden && !talking && (Voice::musicPlaying() || paused); }
 bool away() { return playing && hidden && (Voice::musicPlaying() || paused); }
 void show() { hidden = false; }
@@ -261,6 +262,13 @@ void draw(M5Canvas& c, uint16_t accent) {
   text(c, fit(c, title, width), WORDS_X, ART_Y + 22, &fonts::FreeSansBold12pt7b, TEXT);
   c.setFont(&fonts::FreeSans9pt7b);
   if (artist.length()) text(c, fit(c, artist, width), WORDS_X, ART_Y + 50, &fonts::FreeSans9pt7b, SUB);
+  // Flash's voice mode paused: a pause mark and its line, under who made it.
+  if (voiceNote.length()) {
+    int vy = ART_Y + 74;
+    c.fillSmoothRoundRect(WORDS_X, vy - 5, 3, 10, 1, accent);
+    c.fillSmoothRoundRect(WORDS_X + 6, vy - 5, 3, 10, 1, accent);
+    text(c, fit(c, voiceNote, width - 16), WORDS_X + 16, vy, &fonts::FreeSans9pt7b, SUB);
+  }
   // How far in: the bar, then the time gone and the length under its ends.
   if (canSeek && duration > 0) {
     float p = dragging ? dragTo : now();

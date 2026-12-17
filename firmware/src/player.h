@@ -20,4 +20,6 @@ bool touch(const m5::touch_detail_t& t, bool& talk);
 // Every frame: the robot's sound started (STARTED_MS, millis) tells Flash where it really is.
 void tick(uint32_t startedMs);
 void draw(M5Canvas& c, uint16_t accent);
+// A line of Flash's voice mode under the song ("Voice paused for music"), or none.
+void setVoiceNote(const String& text);
 }  // namespace Player

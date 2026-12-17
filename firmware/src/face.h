@@ -24,6 +24,8 @@ class Face {
   bool showingArt() const { return art_on_; }
   // The soonest timer's time left, shown top centre ("" for none).
   void setCountdown(const String& text) { countdown_ = text; }
+  // A line of Flash's voice mode, bottom left ("Voice mode paused"), or none.
+  void setVoiceNote(const String& text) { voiceNote_ = text; }
   // Its screen, lent to its menu: drawn into, then shown with present().
   M5Canvas& canvas() { return sprite_; }
   void present() { sprite_.pushSprite(0, 0); }
@@ -50,10 +52,12 @@ class Face {
   void heart(float x, float y, float size, uint16_t c);
   void caption(const String& text);
   void timerPill();
+  void voicePill();
   M5Canvas art_{&M5.Display};
   bool art_on_ = false;
   M5Canvas sprite_{&M5.Display};
   uint16_t iris_ = 0xF7BD;  // #f5f4ef
   bool watched_ = false;
   String countdown_;
+  String voiceNote_;
 };

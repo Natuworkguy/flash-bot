@@ -6,6 +6,7 @@ import http.server
 import json
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -220,3 +221,107 @@ def test_the_firmware_still_goes_when_the_extension_cant_update(monkeypatch, tmp
     monkeypatch.setattr(installer.bot, "api", fails)
     installer.update_everything()
     assert sent
+
+
+class FakeFlashFiles:
+    """Flash offering the firmware for the robot to download, and the robot's side as each test sets it."""
+
+    def __init__(self, installer, monkeypatch, *, fetches=True, asleep_checks=0, seen=None):
+        self.installer, self.told, self.calls = installer, [], []
+        self.fetches, self.asleep_checks = fetches, asleep_checks
+        self.seen = seen if seen is not None else 0.0
+        self.pending, self.sent, self.result, self.signals = False, 0, None, 0
+        monkeypatch.setattr(installer.bot, "api", self.api)
+        monkeypatch.setattr(installer.bot, "signal", self.signal)
+        monkeypatch.setattr(installer, "pause", lambda s: None)
+        monkeypatch.setattr(installer, "PULL_START", 0)
+        monkeypatch.setattr(installer, "SETTLE", 0)
+
+    def api(self, name, arg="", wait=10, **body):
+        self.calls.append(name)
+        if name == "device-wake":
+            self.pending = True
+            return {"asked": True}
+        if name == "device-wake-pending":
+            if self.pending and self.asleep_checks:
+                self.asleep_checks -= 1
+                if not self.asleep_checks:
+                    self.pending = False  # it checked in, took the wake, and is starting up
+            return {"pending": self.pending}
+        if name == "browsers":
+            return {"browsers": [{"id": "r1", "seen": self.seen}]}
+        if name == "device-file":
+            if arg == "offer":
+                return {"key": "k" * 32, "size": 1000, "path": "/api/device-file?k=" + "k" * 32}
+            if arg == "status":
+                return {"known": True, "size": 1000, "sent": self.sent, "fetched": self.sent >= 1000,
+                        "result": self.result}
+            return {"ok": True}
+        raise AssertionError(name)
+
+    def signal(self, which, **data):
+        self.told.append((which, data))
+        if which != "update":
+            return
+        self.signals += 1
+        if self.fetches and not self.pending:
+            self.sent, self.result = 1000, {"ok": True, "why": ""}
+
+
+def test_the_robot_downloads_its_update_from_flash(monkeypatch):
+    import installer
+
+    flash = FakeFlashFiles(installer, monkeypatch)
+    assert installer.pull({"id": "r1"}, time.time()) is True
+    update = next(d for w, d in flash.told if w == "update")
+    assert update["fetch"].startswith("/api/device-file?k=") and update["size"] == 1000
+    assert flash.calls[-1] == "device-file"  # its copy put away after
+
+
+def test_a_robot_in_deep_sleep_is_waited_for_then_told_again(monkeypatch):
+    import installer
+
+    flash = FakeFlashFiles(installer, monkeypatch, asleep_checks=3)
+    flash.pending = True  # asked to wake before the build
+    assert installer.pull({"id": "r1"}, time.time()) is True
+    assert flash.signals == 2  # once at first, once more when it woke
+    steps = [d.get("step") for w, d in flash.told if w == "firmware-progress"]
+    assert "Waiting for the robot to wake" in steps and "The robot is waking up" in steps
+
+
+def test_an_awake_robot_too_old_to_fetch_it_gets_it_the_old_way(monkeypatch):
+    import installer
+
+    asked = time.time()
+    flash = FakeFlashFiles(installer, monkeypatch, fetches=False, seen=asked + 30)
+    flash.pending = True  # awake, its firmware never checks for a wake
+    assert installer.pull({"id": "r1"}, asked) is False
+    assert flash.signals == 2
+
+
+def test_a_robot_that_never_wakes_says_how_to_wake_it(monkeypatch):
+    import installer
+
+    flash = FakeFlashFiles(installer, monkeypatch, fetches=False)
+    flash.pending = True
+    with pytest.raises(RuntimeError, match="touch its screen"):
+        installer.pull({"id": "r1"}, time.time() - installer.WAKE_WAIT - 1)
+
+
+def test_a_robot_failing_to_write_it_says_why(monkeypatch):
+    import installer
+
+    flash = FakeFlashFiles(installer, monkeypatch, fetches=False)
+    flash.sent, flash.result = 1000, {"ok": False, "why": "Magic byte is wrong"}
+    with pytest.raises(OSError, match="Magic byte is wrong.*old firmware"):
+        installer.pull({"id": "r1"}, time.time())
+
+
+def test_a_mac_kept_off_the_local_network_names_the_permission(monkeypatch):
+    import installer
+
+    monkeypatch.setattr(installer.sys, "platform", "darwin")
+    said = installer.unreachable("10.0.4.45", OSError(65, "No route to host"))
+    assert "Local Network" in said and "Privacy & Security" in said
+    monkeypatch.setattr(installer.sys, "platform", "linux")
+    assert "same network" in installer.unreachable("10.0.4.45", OSError(65, "No route to host"))

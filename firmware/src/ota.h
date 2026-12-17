@@ -9,6 +9,10 @@
 #include <WiFi.h>
 
 namespace Ota {
+// New firmware fetched from Flash itself at PATH ("/api/device-file?k=..."), KEY being Flash's name
+// for it: the robot asks for it, so the computer never has to reach the robot (a Mac's Local Network
+// rule, a router keeping devices apart). Written, checked, said to Flash, and then finished().
+void pull(const String& path, const String& key);
 // The installer will send firmware with KEY (good for two minutes, once).
 void expect(const String& key);
 // POST /update: REQUEST is its first line, LENGTH its body's. Answers the computer itself.

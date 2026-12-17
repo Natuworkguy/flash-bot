@@ -72,6 +72,12 @@ bool post(const char* path, JsonDocument& body, JsonDocument& out, uint32_t time
 // A GET of PATH from Flash, with its key: true once Flash answered 200, the body then waiting in
 // HTTP's stream (music to play, as it comes). End it with http.end().
 bool fetch(HTTPClient& http, const String& path, uint32_t timeoutMs = 10000);
+// Whether Flash wants it awake (someone asked it to wake, from the Flash Bot page, Flash's robot tool
+// or POST /api/wake): asked while it slept deeply, and as it goes into deep sleep. WHY says what for
+// ("update", or "" for a plain wake), AGO how many seconds ago it was asked. Taken once.
+bool wakeWanted(String& why, long& ago);
+// Only its saved Wi-Fi joined, waiting up to WAITMS: for a quick check from deep sleep.
+bool quickWifi(uint32_t waitMs);
 // Base64 for sound, both ways.
 String b64(const uint8_t* data, size_t n);
 size_t unb64(const String& text, uint8_t* out, size_t room);

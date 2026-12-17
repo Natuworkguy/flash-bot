@@ -410,9 +410,14 @@
       <span>until</span><span class="tpick" id="deep-until"></span>
       <button type="button" id="deep-now">Deep sleep now</button>
     </div>
+    <div class="sleep-row" style="margin-top:12px">
+      <label for="deep-check">In deep sleep, check for a wake from Flash</label><select id="deep-check"></select>
+    </div>
     <p class="note" style="text-align:left;margin:10px 0 0">Deep sleep turns its screen, lights, servos and chip off: it lasts far
       longer on battery, but can't hear its wake word. Touch its screen to wake it (at night it also wakes by itself when the
-      night ends). It sleeps deeply by itself when its battery is nearly empty, and rests its neck when a servo gets too warm or
+      night ends). Its Wi-Fi is off too, so to be woken from afar (Wake up above, Flash's robot tool, POST /api/wake, or an
+      update over Wi-Fi) it wakes for a few seconds every few minutes, with its screen and lights off, and asks Flash. That
+      costs a little battery; Never saves it, and then only a touch wakes it. It sleeps deeply by itself when its battery is nearly empty, and rests its neck when a servo gets too warm or
       strains against something, moving again once it has cooled. An NFC card can send it into deep sleep too.</p>
   </div>
 
@@ -529,7 +534,10 @@ function showStatus(s) {
     lastHeard = 0;  // not expected to be heard from: the "not heard from lately" line stays away
     $("#now-state").textContent = "In deep sleep";
     $("#now-dot").className = "dot sleep";
-    $("#now-more").textContent = `${s.why || ""} Touch its screen to wake it.`;
+    const every = Number(s.checks_every) || 0;
+    $("#now-more").textContent = `${s.why || ""} ` + (every > 0
+      ? `Touch its screen, or press Wake up: it checks for a wake every ${every === 1 ? "minute" : every + " minutes"}.`
+      : "Touch its screen to wake it.");
     return;
   }
   showPower(s);
@@ -619,7 +627,18 @@ Flash.on("*", (e) => {
 const to = () => (robotsKnown.length > 1 && chosenRobot ? { to: chosenRobot } : {});
 const signal = (name, data) => Flash.request("extension-signal", "bot", { signal: name, data, ...to() }).catch((e) => Flash.toast(e.message));
 $("#do-sleep").onclick = () => signal("sleep");
-$("#do-wake").onclick = () => signal("wake");
+// Wake up: through Flash, so a robot in deep sleep wakes too, at its next check (an awake one at once).
+$("#do-wake").onclick = async () => {
+  const id = chosenRobot || (robotsKnown[0] || {}).id || "";
+  const robot = robotsKnown.find((r) => r.id === id) || {};
+  if (!id || robot.sim) return signal("wake");
+  try {
+    await Flash.request("device-wake", id);
+    if ($("#now-state").textContent === "In deep sleep") Flash.toast("Asked. It wakes at its next check.");
+  } catch {
+    signal("wake");  // a Flash from before waking from afar
+  }
+};
 $("#do-restart").onclick = () => signal("restart");
 // Two tones from the robot's own speaker, with no Flash or voice model in the way; then what it said happened.
 $("#do-beep").onclick = () => { signal("beep"); setTimeout(() => signal("status?"), 1500); };
@@ -877,6 +896,9 @@ $("#do-dark").onclick = () => signal("screen-black", {});
 const DEEP_AFTER = [[0, "Never"], [5, "5 minutes after its screen goes black"], [15, "15 minutes after its screen goes black"],
   [60, "1 hour after its screen goes black"]];
 $("#deep-after").replaceChildren(...DEEP_AFTER.map(([m, label]) => Object.assign(document.createElement("option"), { value: m, textContent: label })));
+const DEEP_CHECK = [[2, "Every 2 minutes"], [5, "Every 5 minutes"], [15, "Every 15 minutes"], [30, "Every 30 minutes"],
+  [0, "Never (only a touch wakes it)"]];
+$("#deep-check").replaceChildren(...DEEP_CHECK.map(([m, label]) => Object.assign(document.createElement("option"), { value: m, textContent: label })));
 // A time of day: a button showing it, opening a panel of the 24 hours and the quarter hours, and a way to clear it.
 function timePicker(box, placeholder, onPick) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -920,16 +942,18 @@ function showDeep(json) {
   let d = {};
   try { d = JSON.parse(json || "{}") || {}; } catch { d = {}; }
   $("#deep-after").value = String(d.after || 0);
+  $("#deep-check").value = String(d.check ?? 5);
   pickers.from.set(d.from || "");
   pickers.until.set(d.until || "");
 }
 function saveDeep() {
-  const d = { after: Number($("#deep-after").value) || 0, from: pickers.from.value, until: pickers.until.value };
+  const d = { after: Number($("#deep-after").value) || 0, from: pickers.from.value, until: pickers.until.value,
+    check: Number($("#deep-check").value) };
   // a night needs both ends: with only one picked so far, it is kept here until the other is
   if (!!d.from !== !!d.until) return;
   setting("deep_sleep", JSON.stringify(d)).catch((err) => Flash.toast(err.message));
 }
-$("#deep-after").onchange = saveDeep;
+$("#deep-after").onchange = $("#deep-check").onchange = saveDeep;
 function showPower(s) {
   if (s.battery === undefined) return;
   const parts = [];

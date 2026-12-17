@@ -167,9 +167,10 @@ def simulated() -> list:
             for s in prefs.get("sims") or [] if isinstance(s, dict) and s.get("id")]
 
 
-def robot(name: str = "", device: str = "") -> dict:
+def robot(name: str = "", device: str = "", asleep: bool = False) -> dict:
     """The robot to use, and signals go to it alone from now on: the one NAMEd (or with id DEVICE), else the one
-    the user asked through (this turn's device), else the one on their desk, else the one seen most lately."""
+    the user asked through (this turn's device), else the one on their desk, else the one seen most lately.
+    ASLEEP: one not heard from lately is still the one (it may be in deep sleep, to be woken)."""
 
     global TARGET
     robots = [b for b in api("browsers").get("browsers", [])
@@ -189,7 +190,7 @@ def robot(name: str = "", device: str = "") -> dict:
         or next((b for b in robots if b.get("desk")), None) \
         or max(robots, key=lambda b: b.get("seen", 0))
     TARGET = found.get("id", "") if len(robots) > 1 or found.get("sim") else ""
-    if not found.get("sim") and time.time() - found.get("seen", 0) > 120:
+    if not asleep and not found.get("sim") and time.time() - found.get("seen", 0) > 120:
         raise RuntimeError(f"{found.get('device', 'Flash Bot')} hasn't been heard from lately. Is it on?")
     return found
 
@@ -606,8 +607,13 @@ def main() -> None:
         print("Error: " + refused)
         sys.exit(1)
     try:
-        where = robot(str(args.get("robot") or ""))
-        if action == "look":
+        # Waking it, and updating it, find it even in deep sleep (not heard from lately).
+        where = robot(str(args.get("robot") or ""), asleep=action in ("wake_up", "update_firmware"))
+        if action == "wake_up":
+            api("device-wake", str(where.get("id") or where.get("device") or ""))
+            print(f"Asked {where.get('device', 'the robot')} to wake. Awake, it wakes at once; in deep sleep it checks "
+                  "in every few minutes (its Deep sleep setting) and wakes then.")
+        elif action == "look":
             x = max(-1.0, min(1.0, float(args.get("x", 0))))
             y = max(-1.0, min(1.0, float(args.get("y", 0))))
             signal("look", x=x, y=y)
@@ -741,18 +747,19 @@ def main() -> None:
         elif action == "deep_sleep":
             signal("deep-sleep")
             print(f"{where.get('device', 'The robot')} is going into deep sleep: screen, lights and servos off until its "
-                  "screen is touched. It can't hear its wake word or Flash until then.")
+                  "screen is touched or it is woken from Flash (wake_up; it checks in every few minutes). It can't hear "
+                  "its wake word until then.")
         elif action == "update_firmware":
             signal("firmware-install", how="wifi")
             print(f"Started updating {where.get('device', 'the robot')}'s firmware over Wi-Fi: built on this computer, "
-                  "then sent to it. It takes a minute or a few (longer the first time); the robot shows how far on its "
+                  "then downloaded by it from Flash (woken first if it's in deep sleep). It takes a minute or a few (longer the first time); the robot shows how far on its "
                   "screen and restarts into it, and the Flash Bot page says if anything goes wrong.")
         elif action == "see":
             shot = see(where)
             shot["text"] += " " + in_view()
             print(json.dumps(shot))
         else:
-            print("Error: action is look, see, emote, show, clear_face, home, timer, alarm, focus, cancel_timers, night_camera, remember_face, forget_face, set_owner, who, update_firmware, deep_sleep, lights, remote, cards, card_script, emote, make_emote, forget_emote or emotes.")
+            print("Error: action is look, see, emote, show, clear_face, home, timer, alarm, focus, cancel_timers, night_camera, remember_face, forget_face, set_owner, who, update_firmware, deep_sleep, wake_up, lights, remote, cards, card_script, emote, make_emote, forget_emote or emotes.")
             sys.exit(1)
     except (RuntimeError, OSError, urllib.error.URLError, ValueError) as exc:
         print(f"Error: {exc}")

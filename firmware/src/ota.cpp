@@ -2,6 +2,8 @@
 
 #include <Update.h>
 
+#include "link.h"
+
 namespace {
 constexpr uint32_t KEY_FOR = 120000;   // ms a key is good for
 constexpr uint32_t STALL = 15000;      // ms with nothing coming, and it gives up
@@ -139,6 +141,92 @@ void receive(WiFiClient& client, const String& request, size_t length) {
   done = true;
   answer(client, 200, "written: restarting");
   client.flush();
+}
+
+// Fetching from Flash, on a task of its own: the screen keeps drawing meanwhile.
+static String pullPath, pullKey;
+
+static void tellFlash(bool ok, const char* why) {
+  JsonDocument body, out;
+  body["name"] = "device-file";
+  body["arg"] = "report";
+  body["key"] = pullKey;
+  body["ok"] = ok;
+  body["why"] = why;
+  Link::post("/api/command", body, out, 8000);
+}
+
+static void pullFailed(const char* why) {
+  Update.abort();
+  strlcpy(problem, why, sizeof problem);
+  failedAt = millis();
+  receiving = false;
+  tellFlash(false, why);
+}
+
+static void pullTask(void*) {
+  HTTPClient http;
+  if (!Link::fetch(http, pullPath, 20000)) {
+    pullFailed("Flash didn't hand over the firmware");
+    vTaskDelete(nullptr);
+    return;
+  }
+  int length = http.getSize();
+  WiFiClient* stream = http.getStreamPtr();
+  if (length <= 0 || !stream) {
+    http.end();
+    pullFailed("Flash sent no firmware");
+    vTaskDelete(nullptr);
+    return;
+  }
+  if (!Update.begin(length, U_FLASH)) {
+    http.end();
+    pullFailed("not enough room for it: the robot's flash layout needs the cable once");
+    vTaskDelete(nullptr);
+    return;
+  }
+  total = length;
+  written = 0;
+  problem[0] = 0;
+  receiving = true;
+  static uint8_t buf[4096];
+  uint32_t heard = millis();
+  const char* why = nullptr;
+  while (written < total) {
+    int ready = stream->available();
+    if (ready <= 0) {
+      if (!stream->connected()) { why = "Flash stopped sending"; break; }
+      if (millis() - heard > STALL) { why = "nothing came for 15 seconds"; break; }
+      delay(2);
+      continue;
+    }
+    int n = stream->read(buf, min((size_t)ready, min(sizeof buf, total - written)));
+    if (n <= 0) continue;
+    heard = millis();
+    if (Update.write(buf, n) != (size_t)n) { why = Update.errorString(); break; }
+    written += n;
+  }
+  http.end();
+  if (why) {
+    pullFailed(why);
+  } else if (!Update.end(true)) {
+    pullFailed(Update.errorString());
+  } else {
+    tellFlash(true, "");  // said before it restarts, so the computer knows
+    receiving = false;
+    done = true;
+  }
+  vTaskDelete(nullptr);
+}
+
+void pull(const String& path, const String& k) {
+  if (receiving || done || !path.startsWith("/api/device-file?k=")) return;
+  pullPath = path;
+  pullKey = k;
+  receiving = true;  // at once: a second "update" doesn't start a second one
+  total = written = 0;
+  prepAt = 0;
+  xTaskCreatePinnedToCore(pullTask, "ota-pull", 8192, nullptr, 1, nullptr, 1);
 }
 
 bool active() { return receiving || (failedAt && millis() - failedAt < 6000) || preparing() || prepFailed(); }

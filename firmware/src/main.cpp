@@ -2,6 +2,7 @@
 // wakes to your wake word, looks at you while you talk, and looks up to
 // show you what Flash is doing. The moods are in mood.cpp, the face in
 // face.cpp; this file wires them to the robot's senses and to Flash.
+#include <esp_sleep.h>
 #include <M5Unified.h>
 #include <mutex>
 #include <vector>
@@ -110,6 +111,16 @@ static int servoHot[2] = {-1, -1}, servoLoad[2] = {-1, -1};
 static volatile float deepAfter = -1;               // seconds dark before deep sleep, -1 never
 static volatile int deepFrom = -1, deepUntil = -1;  // minutes into the day, -1 none
 static volatile bool deepNow = false;               // asked for now (the page, a card, Flash)
+// In deep sleep it wakes every few minutes (its setting's "check", 0 never), only long enough to join
+// its Wi-Fi and ask Flash whether anyone wants it awake (Wake up on the Flash Bot page, Flash's robot
+// tool, POST /api/wake, an update over Wi-Fi), and sleeps again if not: screen, lights and servos off
+// throughout. Wi-Fi is off in deep sleep, so this is how it can be woken from afar.
+constexpr int CHECK_DEFAULT = 5;                    // minutes
+static volatile int checkMinutes = CHECK_DEFAULT;
+RTC_DATA_ATTR static int32_t checkEvery = 0;        // seconds between checks in this deep sleep, 0 none
+RTC_DATA_ATTR static int32_t sleepLeft = -1;        // seconds until its own wake (the night's end), -1 none
+RTC_DATA_ATTR static int32_t sleptFor = 0;          // seconds this last sleep was set for
+static char wokeFor[24] = "";                       // woken from afar: what for ("update", or "wake")
 static bool lowSaid = false;
 
 static int minutesOf(const String& hhmm) {
@@ -149,6 +160,8 @@ static void setDeepSleep(const String& json) {
   deepAfter = after > 0 ? after * 60 : -1;
   deepFrom = minutesOf(d["from"] | "");
   deepUntil = minutesOf(d["until"] | "");
+  int check = d["check"] | CHECK_DEFAULT;
+  checkMinutes = check < 0 ? 0 : check > 60 ? 60 : check;
 }
 
 // Its lights' reactions turned off on the Flash Bot page ("lights_off": "working,listening").
@@ -392,6 +405,7 @@ static void sendStatus() {
     one["alarm"] = timers[i].alarm;
     one["left"] = (timers[i].due - millis()) / 1000;
   }
+  data["checks_every"] = (int)checkMinutes;  // minutes between checks for a wake in deep sleep
   data["firmware"] = AGENT;
   data["built"] = __DATE__ " " __TIME__;  // which build it runs (the page shows it)
   Link::signal("status", data);
@@ -1171,7 +1185,12 @@ static void onEvent(const Event& e) {
     if (!strcmp(e.id, "update")) {
       // The installer on the computer is about to send new firmware over Wi-Fi, with this key.
       JsonDocument data;
-      if (!deserializeJson(data, e.text)) Ota::expect(data["key"] | "");
+      // Fetched from Flash ("fetch": its path) when the installer offers it so; older installers send it.
+      if (!deserializeJson(data, e.text)) {
+        String path = data["fetch"] | "";
+        if (path.length()) Ota::pull(path, data["key"] | "");
+        else Ota::expect(data["key"] | "");
+      }
       return;
     }
     if (!strcmp(e.id, "face-enrol")) {
@@ -1357,11 +1376,59 @@ static void resetIfHeld() {
   ESP.restart();
 }
 
+// Into deep sleep until its next check for a wake from Flash, its own wake (the night's end), or a
+// touch of its screen, whichever comes first.
+static void sleepAgain() {
+  long next = checkEvery > 0 ? checkEvery : -1;
+  if (sleepLeft > 0 && (next < 0 || sleepLeft < next)) next = sleepLeft;
+  sleptFor = next > 0 ? next : 0;
+  M5.Power.deepSleep(next > 0 ? uint64_t(next) * 1000000ULL : 0, true);
+}
+
+// Woken by its timer in deep sleep: a check, with its screen, lights and servos kept off. Its Wi-Fi
+// joined, Flash asked whether it is wanted, and back to sleep if not. Returns only for a full start
+// (wanted, its night over, touched, or a start that isn't from deep sleep at all).
+static void checkFromDeepSleep() {
+  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER || checkEvery <= 0) {
+    checkEvery = 0;
+    sleepLeft = -1;
+    return;
+  }
+  if (sleepLeft > 0) {
+    sleepLeft -= sleptFor;
+    if (sleepLeft <= 0) {  // its own wake: the night is over
+      checkEvery = 0;
+      sleepLeft = -1;
+      return;
+    }
+  }
+  M5.Display.setBrightness(0);
+  M5.Power.setExtOutput(false);
+  int level = M5.Power.getBatteryLevel();
+  if (level >= 0 && level <= 3 && M5.Power.isCharging() != m5::Power_Class::is_charging) {
+    checkEvery = 0;  // nearly empty: no more checks, asleep till touched
+  } else {
+    String why;
+    long ago = -1;
+    if (Link::quickWifi(12000) && Link::wakeWanted(why, ago)) {
+      checkEvery = 0;
+      sleepLeft = -1;
+      strlcpy(wokeFor, why.length() ? why.c_str() : "wake", sizeof wokeFor);
+      M5.Power.setExtOutput(true);
+      return;
+    }
+  }
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  sleepAgain();
+}
+
 void setup() {
   auto cfg = M5.config();
   cfg.internal_mic = true;
   cfg.internal_spk = true;
   M5.begin(cfg);
+  checkFromDeepSleep();  // a check from deep sleep goes back to sleep in here, unless it is wanted
   // The face is drawn 320 wide by 240 high. The CoreS3's screen is that way round as it starts
   // (rotation 0); turning it 90 degrees would show the face sideways and cut off. If a panel
   // ever starts the other way round, turn it once.
@@ -1432,17 +1499,36 @@ void setup() {
     if (!restoreSleep) mood.status({"notify", "I restarted", restartWhy}, now());
   }
   if (restoreSleep) mood.nap(now());
+  if (wokeFor[0]) {
+    // Woken from Flash: for an update, its screen shows it coming; else it says who woke it.
+    if (!strcmp(wokeFor, "update")) Ota::asked();
+    else mood.status({"notify", "Awake", "Flash woke me from deep sleep."}, now());
+  }
 }
 
 // Deep sleep: says so, puts everything it can out, and sleeps until its screen is touched (or, with
 // WAKE_IN seconds, then too). Waking is a fresh start, as after a restart.
 static void goDeep(const char* why, long wakeIn, float t) {
-  face.message("Deep sleep", wakeIn > 0 ? "Touch my screen to wake me, or I'll wake on my own later."
-                                        : "Touch my screen to wake me.");
+  // Someone asked for it to wake just now (an update on its way): it stays up. A wake asked long ago,
+  // while it was awake anyway, is let go.
+  bool checks = wakeIn != -2 && checkMinutes > 0;
+  if (wakeIn == -2) wakeIn = -1;  // its battery ran out: no checks, sleep till touched
+  if (checks) {
+    String wanted;
+    long ago = -1;
+    if (Link::wakeWanted(wanted, ago) && ago >= 0 && ago < 120) {
+      mood.rouse(t);
+      return;
+    }
+  }
+  face.message("Deep sleep", checks ? "Touch my screen, or wake me from Flash."
+                             : wakeIn > 0 ? "Touch my screen to wake me, or I'll wake on my own later."
+                                          : "Touch my screen to wake me.");
   JsonDocument data;
   data["state"] = "deep sleep";
   data["why"] = why;
   data["wake_in"] = wakeIn;
+  data["checks_every"] = checks ? checkMinutes : 0;
   Link::signal("status", data);
   Voice::hush();
   Body::brightness(0);
@@ -1451,7 +1537,9 @@ static void goDeep(const char* why, long wakeIn, float t) {
   head.powerOff();
   M5.Display.setBrightness(0);
   M5.Power.setExtOutput(false);
-  M5.Power.deepSleep(wakeIn > 0 ? uint64_t(wakeIn) * 1000000ULL : 0, true);
+  checkEvery = checks ? checkMinutes * 60 : 0;
+  sleepLeft = wakeIn > 0 ? wakeIn : -1;
+  sleepAgain();
 }
 
 // Every couple of seconds: its battery and its servos' health. Rests its neck when it is too hot,
@@ -1501,7 +1589,7 @@ static void powerTick(float t) {
   bool charging = Battery::charging();
   if (charging || level > 20) lowSaid = false;
   if (level >= 0 && !charging) {
-    if (level <= 3) goDeep("Its battery ran out.", -1, t);
+    if (level <= 3) goDeep("Its battery ran out.", -2, t);
     if (level <= 15 && !lowSaid) {
       lowSaid = true;
       mood.status({"warn", "Battery low", String(level) + "% left. Plug me in?"}, t);

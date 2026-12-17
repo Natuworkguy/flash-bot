@@ -3,9 +3,11 @@
 With the robot plugged into this computer over USB-C, Install on the robot
 on the page asks this, which builds the firmware here and writes it onto the
 robot with PlatformIO, saying how it goes as it goes. Update over Wi-Fi does
-the same with no cable: the firmware is built here and sent to the robot on
-your network (it must have firmware that takes updates this way, which a
-cable install gives it once). The page can also erase the robot over USB.
+the same with no cable: the firmware is built here and Flash offers it to the
+robot, which downloads it from Flash itself, so this computer never has to
+reach the robot (a robot in deep sleep is woken for it first). A robot with
+older firmware is sent it the old way, straight to it on your network; a
+cable install once gives it firmware that takes updates either way. The page can also erase the robot over USB.
 PlatformIO is installed in its own Python environment when needed; its first build also fetches the ESP32
 tools (a few hundred MB, once), so the first install takes several minutes
 and later ones about one.
@@ -38,7 +40,11 @@ PENDING = Path.home() / ".flash" / "bot-update-pending.json"
 PIO_VENV = Path.home() / ".flash" / "bot-platformio"
 FIRMWARE = HERE.parent / "firmware"
 BUILT = FIRMWARE / ".pio" / "build" / "stackchan" / "firmware.bin"
-ROBOT_PORT = 81         # the robot's camera server, which also takes updates
+ROBOT_PORT = 81         # the robot's camera server, which takes updates the old way
+WAKE_WAIT = 20 * 60     # seconds a robot in deep sleep may take to check in and wake
+PULL_START = 25         # seconds for the robot to start fetching it, once told
+SETTLE = 20             # seconds after a robot wakes before it hears Flash again
+POLL = 1.0
 CHUNK = 16 * 1024
 pause = time.sleep      # waiting (tests wait less)
 sys.path.insert(0, str(HERE))
@@ -115,6 +121,112 @@ def build(pio: list[str], upload: bool) -> tuple[bool, list[str]]:
     return process.returncode == 0, tail
 
 
+def unreachable(address: str, exc: BaseException) -> str:
+    """Why this computer couldn't reach the robot, in words that say what to do."""
+
+    errno = getattr(exc, "errno", None)
+    if sys.platform == "darwin" and (errno in (65, 64) or "No route to host" in str(exc)):
+        return (f"This Mac isn't allowed to reach the robot at {address} ({exc}). macOS keeps apps off your "
+                "local network until you allow it: turn Flash on in System Settings > Privacy & Security > "
+                "Local Network, then try again. Or install with the cable once: firmware from then on "
+                "downloads its updates from Flash, which needs no such permission.")
+    return f"Couldn't send it to the robot at {address} ({exc}). Is it on the same network as this computer?"
+
+
+def seen(robot_id: str) -> float:
+    """When Flash last heard from the robot (0 if it can't say)."""
+
+    for b in bot.api("browsers").get("browsers", []):
+        if b.get("id") == robot_id:
+            return float(b.get("seen") or 0)
+    return 0.0
+
+
+def wake_pending(robot_id: str) -> bool:
+    try:
+        return bool(bot.api("device-wake-pending", robot_id).get("pending"))
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+        return False
+
+
+def pull(where: dict, asked: float) -> bool:
+    """The firmware offered through Flash for the robot to download itself. True once the robot has it (it
+    restarts into it); False if it never started (firmware too old to fetch it: send() is the way then).
+    Raises OSError when the robot tried and failed, RuntimeError when a sleeping robot never woke."""
+
+    robot_id = str(where.get("id") or "")
+    try:
+        offered = bot.api("device-file", "offer", path=str(BUILT), device=robot_id)
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+        return False  # a Flash from before this: the old way
+    key, path, size = offered["key"], offered["path"], int(offered["size"])
+    try:
+        bot.signal("update", key=key, fetch=path, size=size)
+        told_at, retold, woke_at = time.monotonic(), False, 0.0
+        fetched_at, said = 0.0, -1
+        while True:
+            pause(POLL)
+            now = time.monotonic()
+            got = bot.api("device-file", "status", key=key)
+            result = got.get("result")
+            if result:
+                if result.get("ok"):
+                    return True
+                raise OSError(f"The robot didn't take it: {result.get('why') or 'it failed'}. It still has its "
+                              "old firmware.")
+            sent = int(got.get("sent") or 0)
+            if sent:
+                percent = min(100, sent * 100 // max(1, size))
+                if percent != said:
+                    tell("working", "The robot is downloading it from Flash", f"{sent // 1024} of {size // 1024} KB",
+                         percent)
+                    said = percent
+                if got.get("fetched"):
+                    fetched_at = fetched_at or now
+                    if now - fetched_at > 90:
+                        raise OSError("The robot downloaded it but never said whether it took. If it restarted, "
+                                      "it has the new firmware.")
+                continue
+            if now - told_at < PULL_START:
+                continue
+            if woke_at and now - woke_at < SETTLE:
+                continue
+            if woke_at:
+                # Awake now, and its line to Flash open again: told once more.
+                bot.signal("update", key=key, fetch=path, size=size)
+                told_at, woke_at = now, 0.0
+                continue
+            if not wake_pending(robot_id):
+                # It took the wake (checked in from deep sleep): it starts up, then hears Flash.
+                if not retold:
+                    tell("working", "The robot is waking up")
+                    retold, woke_at = True, now
+                    continue
+                return False
+            heard = seen(robot_id)
+            if heard > asked + 2 and not retold:
+                # Heard from it since, yet the wake waits and nothing was fetched: awake, with firmware that
+                # can't fetch it. Told once more in case it missed it, then the old way.
+                retold = True
+                bot.signal("update", key=key, fetch=path, size=size)
+                told_at = now
+                continue
+            if retold and heard > asked + 2:
+                return False
+            if time.time() - asked > WAKE_WAIT:
+                raise RuntimeError("The robot didn't wake for the update. In deep sleep it checks for a wake every "
+                                   "few minutes (firmware from before can't): touch its screen to wake it, then "
+                                   "try again.")
+            tell("working", "Waiting for the robot to wake",
+                 "In deep sleep it checks in every few minutes. Touching its screen wakes it now.")
+            pause(4)
+    finally:
+        try:
+            bot.api("device-file", "done", key=key)
+        except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+            pass
+
+
 def send(firmware: bytes, where: dict) -> None:
     """FIRMWARE to the robot at WHERE over the network, with a one-time key told to it through Flash; the robot
     writes it, checks it and restarts into it. Raises OSError, saying why, if it doesn't take."""
@@ -144,8 +256,7 @@ def send(firmware: bytes, where: dict) -> None:
         answer = connection.getresponse()
         text = answer.read().decode("utf-8", "replace").strip()
     except (OSError, http.client.HTTPException) as exc:
-        raise OSError(f"Couldn't send it to the robot at {address} ({exc}). Is it on the same network as this "
-                      "computer?") from None
+        raise OSError(unreachable(address, exc)) from None
     finally:
         connection.close()
     if answer.status == 404 or (answer.status == 403 and "key" not in text):
@@ -166,12 +277,19 @@ def install_wifi() -> None:
             tell("failed", "The firmware isn't in this copy of Flash Bot", "Update the Flash Bot extension.")
             return
         tell("working", "Getting ready")
-        where = bot.robot(device=which)   # before the build: no robot, no point building
+        where = bot.robot(device=which, asleep=True)   # before the build: no robot, no point building
+        # Woken for it (in deep sleep it checks in every few minutes), while it builds.
+        asked = time.time()
+        try:
+            bot.api("device-wake", str(where.get("id") or where.get("device") or ""), why="update")
+        except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+            pass  # a Flash from before this: the robot must be awake
         ok, tail = build(platformio(), upload=False)
         if not ok or not BUILT.exists():
             tell("failed", "The build stopped. The last of what it said is below.", "\n".join(tail))
             return
-        send(BUILT.read_bytes(), where)
+        if not pull(where, asked):
+            send(BUILT.read_bytes(), where)
         tell("done", "Updated. The robot is restarting into it.")
     except (OSError, RuntimeError, subprocess.SubprocessError, urllib.error.URLError) as exc:
         tell("failed", str(exc))

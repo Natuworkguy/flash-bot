@@ -413,6 +413,34 @@ bool fetch(HTTPClient& http, const String& path, uint32_t timeoutMs) {
   return false;
 }
 
+bool wakeWanted(String& why, long& ago) {
+  why = "";
+  ago = -1;
+  if (WiFi.status() != WL_CONNECTED || !server.length()) return false;
+  HTTPClient http;
+  if (!fetch(http, "/api/wake", 6000)) return false;
+  JsonDocument doc;
+  bool bad = deserializeJson(doc, http.getStream());
+  http.end();
+  if (bad || !(doc["wake"] | false)) return false;
+  why = doc["why"] | "";
+  ago = doc["ago"] | -1L;
+  return true;
+}
+
+bool quickWifi(uint32_t waitMs) {
+  if (!ssid.length()) {
+    prefs.begin("flashbot", true);
+    ssid = load("ssid");
+    pass = load("pass");
+    server = load("server");
+    key = load("key");
+    prefs.end();
+  }
+  if (!ssid.length() || !key.length() || !server.length()) return false;
+  return joinWifi(waitMs);
+}
+
 String b64(const uint8_t* data, size_t n) {
   size_t room = 0;
   mbedtls_base64_encode(nullptr, 0, &room, data, n);

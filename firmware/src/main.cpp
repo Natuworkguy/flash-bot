@@ -336,6 +336,43 @@ static volatile bool statusWanted = true;
 // Restarts in a row caused by the camera's own task: kept through a restart (not through power
 // off), so after three it starts without the camera instead of crashing round and round.
 RTC_NOINIT_ATTR static uint32_t camCrashes;
+// Starting up: which part it was starting, kept over a restart, so a part it got stuck on is left
+// off the next time and said on its face, instead of "Waking up..." for ever.
+RTC_NOINIT_ATTR static uint32_t bootMarker;
+RTC_NOINIT_ATTR static uint32_t bootStuckAt;
+constexpr uint32_t BOOT_MARKER = 0x424f4f54;
+constexpr uint32_t BOOT_GIVE_UP_MS = 45000;
+static volatile uint32_t bootStep = 0;
+static uint32_t bootSkip = 0;
+static const char* const BOOT_PARTS[] = {"", "my head", "my body", "my battery", "my card reader",
+                                         "my remote", "the Wi-Fi", "my voice", "my camera", "my viewer"};
+enum BootPart : uint32_t { BOOT_HEAD = 1, BOOT_BODY, BOOT_BATTERY, BOOT_CARDS, BOOT_REMOTE, BOOT_WIFI,
+                           BOOT_VOICE, BOOT_CAMERA, BOOT_VIEWER, BOOT_DONE = 99 };
+
+// Says which part it is starting, on its face and over USB. False: this part got it stuck last time,
+// so it is left off now.
+static bool booting(uint32_t part) {
+  bootStep = part;
+  Serial.printf("Starting %s\n", BOOT_PARTS[part]);
+  face.message("Flash Bot", String("Waking up: starting ") + BOOT_PARTS[part] + "...");
+  return part != bootSkip;
+}
+
+// Watches the start: stuck for BOOT_GIVE_UP_MS, it notes the part and restarts without it.
+static void bootGuard(void*) {
+  const uint32_t started = millis();
+  while (bootStep != BOOT_DONE) {
+    if (millis() - started > BOOT_GIVE_UP_MS) {
+      Serial.printf("Stuck starting %s: restarting without it\n", BOOT_PARTS[bootStep]);
+      bootMarker = BOOT_MARKER;
+      bootStuckAt = bootStep;
+      delay(50);
+      ESP.restart();
+    }
+    delay(500);
+  }
+  vTaskDelete(nullptr);
+}
 constexpr uint32_t CAMERA_GIVE_UP = 3;
 // A line said for voice mode on the computer, done: told to the page, from the task below.
 static char saidId[16] = "";
@@ -1438,6 +1475,13 @@ void setup() {
   face.begin();
   resetIfHeld();
   face.message("Flash Bot", "Waking up...");
+  // Got stuck (or crashed) starting a part last time: that part is left off this time.
+  const auto bootReset = esp_reset_reason();
+  if (bootMarker == BOOT_MARKER && bootStuckAt > 0 && bootStuckAt < BOOT_DONE && bootReset != ESP_RST_POWERON)
+    bootSkip = bootStuckAt;
+  bootMarker = 0;
+  bootStuckAt = 0;
+  xTaskCreatePinnedToCore(bootGuard, "boot-guard", 3072, nullptr, 2, nullptr, 0);
   // Why it last restarted, if it crashed: read, and the record cleared (a flash write), now,
   // before the camera starts; clearing it with the camera running crashed it again, round and round.
   if (const char* why = whyRestarted()) {
@@ -1456,13 +1500,19 @@ void setup() {
     }
 #endif
   }
+  booting(BOOT_HEAD);
   head.begin();
   // Its body's other parts: the touch panel on its head, its lights, its NFC reader, its IR.
+  booting(BOOT_BODY);
   Body::begin(head.powerChip());
+  booting(BOOT_BATTERY);
   Battery::begin();
-  Cards::begin();
+  if (booting(BOOT_CARDS)) Cards::begin();
+  booting(BOOT_REMOTE);
   Remote::begin();
+  booting(BOOT_WIFI);
   if (!Link::begin()) {
+    bootStep = BOOT_DONE;  // setting up waits for you, as long as it takes
     if (Link::wasSignedOut()) {
       // Signed out from Flash: only a new code is needed, the Wi-Fi and Flash's address are kept.
       Onboard::begin(face.canvas(), face.eyeColour(), true);
@@ -1475,6 +1525,7 @@ void setup() {
     Link::setupPortal("Pick your Wi-Fi, then type Flash's address and the code from Flash Bot in Flash's sidebar.", Onboard::tick);
   }
   Link::startEvents();
+  booting(BOOT_VOICE);
   Voice::begin();
   if (esp_reset_reason() == ESP_RST_POWERON || camCrashes > 100) camCrashes = 0;
   if (strstr(restartWhy, "\"cam_task\"")) camCrashes++;
@@ -1482,10 +1533,19 @@ void setup() {
   if (camCrashes >= CAMERA_GIVE_UP) {
     seeing = false;
     strlcpy(restartWhy, "The camera kept crashing me, so it is off until I am switched off and on.", sizeof restartWhy);
-  } else {
+  } else if (booting(BOOT_CAMERA)) {
     seeing = Camera::begin();
+  } else {
+    seeing = false;
   }
+  booting(BOOT_VIEWER);
   Viewer::begin();
+  bootStep = BOOT_DONE;
+  if (bootSkip) {
+    snprintf(restartWhy, sizeof restartWhy, "I got stuck starting %s, so it is off until I restart.",
+             BOOT_PARTS[bootSkip]);
+    Serial.println(restartWhy);
+  }
   xTaskCreatePinnedToCore(settingsTask, "settings", 8192, nullptr, 1, nullptr, 0);
   mood = Mood(now());
   const auto reset = esp_reset_reason();
@@ -1498,6 +1558,8 @@ void setup() {
     Serial.printf("Restarted: %s\n", restartWhy);
 
     if (!restoreSleep) mood.status({"notify", "I restarted", restartWhy}, now());
+  } else if (bootSkip) {
+    mood.status({"notify", "I restarted", restartWhy}, now());
   }
   if (restoreSleep) mood.nap(now());
   if (wokeFor[0]) {

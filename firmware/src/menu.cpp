@@ -1,9 +1,11 @@
 #include "menu.h"
 
+#include "look.h"
+
 namespace {
-constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-const uint16_t BG = rgb(0x12, 0x12, 0x11), CARD = rgb(0x2a, 0x2a, 0x28), CARD_DOWN = rgb(0x3d, 0x3d, 0x3a);
-const uint16_t TEXT = rgb(0xf5, 0xf4, 0xef), SUB = rgb(0x9a, 0x97, 0x8f), DIM = rgb(0x5c, 0x5a, 0x55);
+using Look::rgb;
+const uint16_t BG = Look::BG, CARD = Look::RAISED, CARD_DOWN = Look::PRESSED;
+const uint16_t TEXT = Look::TEXT, DIM = Look::DIM;
 constexpr float IDLE_CLOSE = 12;  // seconds untouched, and it closes itself
 constexpr float WARN = 4;         // the last seconds of that, shown as a bar running out
 
@@ -137,22 +139,12 @@ void icon(M5Canvas& c, Tile tile, float cx, float cy, float s, uint16_t fg, uint
   }
 }
 
-// The top line: the time, its battery and Wi-Fi, and the close button.
+// The top line: the time, its Wi-Fi and battery, and the close button.
 void header(M5Canvas& c) {
-  text(c, clockText.length() ? clockText : String("Flash Bot"), 14, 20, &fonts::FreeSansBold12pt7b, TEXT, 0.92f, textdatum_t::middle_left);
-  int x = 262;
-  if (battery >= 0) {
-    // the battery: its outline, filled as full as it is, green while charging, red when low
-    uint16_t fill = charging ? rgb(0x62, 0xc0, 0x73) : battery <= 15 ? rgb(0xe5, 0x48, 0x4d) : TEXT;
-    c.drawRoundRect(x - 24, 14, 22, 12, 3, SUB);
-    c.fillRect(x - 2, 18, 2, 4, SUB);
-    c.fillSmoothRoundRect(x - 22, 16, max(2, 18 * battery / 100), 8, 1, fill);
-    text(c, String(battery) + "%", x - 30, 20, &fonts::FreeSans9pt7b, SUB, 0.85f, textdatum_t::middle_right);
-  }
-  if (!online) text(c, "Offline", 150, 20, &fonts::FreeSans9pt7b, rgb(0xe5, 0x6a, 0x4d), 0.85f);
-  c.fillSmoothCircle(296, 20, 13, CARD);
-  c.drawWideLine(291.5f, 15.5f, 300.5f, 24.5f, 2.4f, TEXT);
-  c.drawWideLine(300.5f, 15.5f, 291.5f, 24.5f, 2.4f, TEXT);
+  Look::status(c, clockText, battery, charging, online);
+  c.fillSmoothCircle(294, 20, 14, Look::RAISED_2);
+  c.drawWideLine(289.5f, 15.5f, 298.5f, 24.5f, 2.4f, TEXT);
+  c.drawWideLine(298.5f, 15.5f, 289.5f, 24.5f, 2.4f, TEXT);
 }
 
 // How far into its arrival a tile is (each a moment after the last): 0 just opened, 1 in place.
@@ -221,37 +213,43 @@ Pick update(M5Canvas& c, const m5::touch_detail_t& t, float now, uint16_t accent
 
   c.fillScreen(BG);
   header(c);
-  // Talk to me: filled in its eye colour, the bubble cut from it.
+  // Talk to me: the one filled in its eye colour, its bubble on a darker circle.
   {
     int dy = int((1 - arrived(now, 0)) * 10);
     bool down = held && inside(t, TALK);
     uint16_t fill = tint(Tile::Talk, kept, accent), bg = down ? CARD_DOWN : fill, fg = down ? fill : BG;
-    c.fillSmoothRoundRect(TALK.x, TALK.y + dy, TALK.w, TALK.h, 16, bg);
-    icon(c, Tile::Talk, TALK.x + 32, TALK.y + dy + 27, 0.9f, fg, bg, kept);
-    text(c, label(Tile::Talk, kept), TALK.x + 58, TALK.y + dy + TALK.h / 2, &fonts::FreeSansBold12pt7b, fg, 0.82f,
-         textdatum_t::middle_left);
+    c.fillSmoothRoundRect(TALK.x, TALK.y + dy, TALK.w, TALK.h, 20, bg);
+    c.fillSmoothCircle(TALK.x + 30, TALK.y + dy + TALK.h / 2, 18, down ? CARD : fg);
+    icon(c, Tile::Talk, TALK.x + 30, TALK.y + dy + TALK.h / 2 + 1, 0.62f, down ? fill : bg, down ? CARD : fg, kept);
+    Look::text(c, label(Tile::Talk, kept), TALK.x + 58, TALK.y + dy + TALK.h / 2, &fonts::FreeSansBold12pt7b, fg,
+               textdatum_t::middle_left, 0.8f);
   }
-  // Sleep.
+  // Sleep: a raised module, its moon on a circle of its own colour.
   {
     int dy = int((1 - arrived(now, 1)) * 10);
     bool down = held && inside(t, SLEEP);
     uint16_t bg = down ? CARD_DOWN : CARD, colour = tint(Tile::Sleep, kept, accent);
-    c.fillSmoothRoundRect(SLEEP.x, SLEEP.y + dy, SLEEP.w, SLEEP.h, 16, bg);
-    icon(c, Tile::Sleep, SLEEP.x + 30, SLEEP.y + dy + 29, 0.85f, colour, bg, kept);
-    text(c, "z", SLEEP.x + 42, SLEEP.y + dy + 16, &fonts::FreeSansBold9pt7b, colour, 0.8f);
-    text(c, label(Tile::Sleep, kept), SLEEP.x + 56, SLEEP.y + dy + SLEEP.h / 2, &fonts::FreeSansBold12pt7b, TEXT, 0.82f,
-         textdatum_t::middle_left);
+    c.fillSmoothRoundRect(SLEEP.x, SLEEP.y + dy, SLEEP.w, SLEEP.h, 20, bg);
+    c.fillSmoothCircle(SLEEP.x + 28, SLEEP.y + dy + SLEEP.h / 2, 18, colour);
+    icon(c, Tile::Sleep, SLEEP.x + 28, SLEEP.y + dy + SLEEP.h / 2, 0.62f, TEXT, colour, kept);
+    Look::text(c, label(Tile::Sleep, kept), SLEEP.x + 54, SLEEP.y + dy + SLEEP.h / 2, &fonts::FreeSansBold12pt7b,
+               TEXT, textdatum_t::middle_left, 0.8f);
   }
-  // The rest: each its icon on a circle of its own colour, its name under it.
+  // The rest, as controls: each its icon on a circle of its own colour at the top left, its name
+  // under it, on the same left edge.
   for (int i = 0; i < count; i++) {
     Spot s = cell(i);
     s.y += int((1 - arrived(now, 2 + i)) * 10);
     bool down = held && inside(t, cell(i));
     uint16_t colour = tint(small[i], kept, accent), bg = down ? CARD_DOWN : CARD;
-    c.fillSmoothRoundRect(s.x, s.y, s.w, s.h, 14, bg);
-    c.fillSmoothCircle(s.x + s.w / 2, s.y + 23, 16, colour);
-    icon(c, small[i], s.x + s.w / 2, s.y + 23, 0.62f, TEXT, colour, kept);
-    text(c, label(small[i], kept), s.x + s.w / 2, s.y + 51, &fonts::FreeSans9pt7b, TEXT, 0.88f);
+    c.fillSmoothRoundRect(s.x, s.y, s.w, s.h, 18, bg);
+    c.fillSmoothCircle(s.x + 24, s.y + 22, 14, colour);
+    icon(c, small[i], s.x + 24, s.y + 22, 0.52f, TEXT, colour, kept);
+    c.setFont(&fonts::FreeSans9pt7b);
+    c.setTextSize(0.8f);
+    String name = Look::fit(c, label(small[i], kept), s.w - 20);
+    c.setTextSize(1);
+    Look::text(c, name, s.x + 11, s.y + 49, &fonts::FreeSans9pt7b, TEXT, textdatum_t::middle_left, 0.8f);
   }
   // About to close by itself: a bar along the bottom, running out.
   float left = IDLE_CLOSE - (now - touchedAt);

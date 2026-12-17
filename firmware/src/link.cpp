@@ -306,9 +306,43 @@ String pair(const String& wifi, const String& password, const String& address, c
   prefs.putString("pass", pass);
   prefs.putString("server", server);
   prefs.putString("key", key);
+  Serial.println("FLASH-SETUP-PAIRED");
+  Serial.flush();
   delay(300);
   ESP.restart();
   for (;;) delay(1000);
+}
+
+String serialLine;
+
+String serialSetup() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c != '\n') {
+      if (c != '\r' && serialLine.length() < 1024) serialLine += c;
+      continue;
+    }
+    String line = serialLine;
+    serialLine = "";
+    line.trim();
+    if (!line.startsWith("FLASH-SETUP ")) continue;
+    JsonDocument doc;
+    if (deserializeJson(doc, line.substring(12))) {
+      Serial.println("FLASH-SETUP-FAILED Flash's setup didn't read right. Try again.");
+      return "Flash's setup didn't read right. Try again.";
+    }
+    String wifi = doc["ssid"] | "";
+    String password = doc["pass"] | "";
+    // No password for the Wi-Fi it already has: the one it kept.
+    if (!password.length() && wifi == load("ssid")) password = load("pass");
+    Serial.println("FLASH-SETUP-HEARD");
+    Serial.flush();
+    String why = pair(wifi, password, doc["server"] | "", doc["code"] | "");
+    Serial.println("FLASH-SETUP-FAILED " + why);
+    Serial.flush();
+    return why;
+  }
+  return "";
 }
 
 [[noreturn]] void setupPortal(const String& why, void (*tick)()) {
@@ -333,6 +367,8 @@ String pair(const String& wifi, const String& password, const String& address, c
   for (;;) {
     dns.processNextRequest();
     web.handleClient();
+    String fromUsb = serialSetup();
+    if (fromUsb.length()) said = fromUsb;
     if (tick) tick();
     delay(2);
   }

@@ -1467,7 +1467,8 @@ void setup() {
       // Signed out from Flash: only a new code is needed, the Wi-Fi and Flash's address are kept.
       Onboard::begin(face.canvas(), face.eyeColour(), true);
       Onboard::tick();
-      Link::setupPortal("Flash signed me out. Type a new code from Flash Bot in Flash's sidebar to pair me again.");
+      Link::setupPortal("Flash signed me out. Type a new code from Flash Bot in Flash's sidebar to pair me again.",
+                        Onboard::tick);
     }
     Onboard::begin(face.canvas(), face.eyeColour(), false);
     Onboard::tick();
@@ -1622,6 +1623,15 @@ static void powerTick(float t) {
 void loop() {
   M5.update();
   float t = now();
+
+  // Set up again from Flash over USB (a new Wi-Fi, or a new Flash): paired, it restarts. Didn't
+  // work: its face says why, and it restarts on what it had.
+  String fromUsb = Link::serialSetup();
+  if (fromUsb.length()) {
+    face.message("Couldn't pair", fromUsb);
+    delay(4000);
+    ESP.restart();
+  }
 
   // Flash signed it out (Your robots, in Flash): it says so and goes back to pairing, rather than
   // carrying on deaf to Flash.

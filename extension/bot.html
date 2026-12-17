@@ -162,12 +162,12 @@
   .sleep-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
   /* Drawn here, not the browser's: room on both sides, and the arrow inside, never against the edge. */
   /* Every text box on the page, one look: never the browser's own. */
-  input:not([type]), input[type=text], input[type=number], input[type=search], textarea {
+  input:not([type]), input[type=text], input[type=password], input[type=number], input[type=search], textarea {
     font: inherit; font-size: 13px; color: var(--text); background: var(--hover); border: 1px solid var(--border);
     border-radius: 8px; padding: 7px 11px; box-sizing: border-box; min-width: 0; transition: border-color .15s, background .15s; }
-  input:not([type])::placeholder, input[type=text]::placeholder, input[type=number]::placeholder, textarea::placeholder { color: var(--text-3); }
-  input:not([type]):hover, input[type=text]:hover, input[type=number]:hover, textarea:hover { border-color: var(--text-3); }
-  input:not([type]):focus, input[type=text]:focus, input[type=number]:focus, textarea:focus {
+  input:not([type])::placeholder, input[type=text]::placeholder, input[type=password]::placeholder, input[type=number]::placeholder, textarea::placeholder { color: var(--text-3); }
+  input:not([type]):hover, input[type=text]:hover, input[type=password]:hover, input[type=number]:hover, textarea:hover { border-color: var(--text-3); }
+  input:not([type]):focus, input[type=text]:focus, input[type=password]:focus, input[type=number]:focus, textarea:focus {
     outline: none; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--hover)); }
   input[type=number] { -moz-appearance: textfield; }
   input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -181,6 +181,15 @@
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
   .pair > div { background: var(--surface); padding: 16px 18px; min-width: 0; }
   .label { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  /* Setting it up over its cable: the Wi-Fi typed here, a field a line, everything spaced. */
+  .usb-setup { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); max-width: 420px; }
+  .usb-setup h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+  .usb-setup .field { display: block; margin: 12px 0 0; }
+  .usb-setup .field span { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  .usb-setup .field input { width: 100%; }
+  .usb-setup .row { justify-content: flex-start; margin-top: 14px; }
+  .usb-setup .note { text-align: left; margin: 10px 0 0; }
+  .usb-setup .note.bad { color: var(--del, #d9534f); }
   .code { font: 500 32px/1.1 var(--mono); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
   .address { font: 500 15px/1.35 var(--mono); word-break: break-all; }
   .steps { margin: 0; padding-left: 18px; color: var(--text-2); display: grid; gap: 8px; }
@@ -449,6 +458,14 @@
       <li>On first start, tap its screen: pick your Wi-Fi, type its password on the screen, and it finds this computer by itself while a code is showing below. Then type the code. (Or join the Wi-Fi called <b>Flash Bot</b> from a phone or computer and type an address and code from below.)</li>
       <li>That's it: it remembers both, and finds Flash again when it restarts.</li>
     </ol>
+    <form class="usb-setup" id="usb-setup">
+      <h3>Or set it up from here, over its cable</h3>
+      <p class="note" style="margin-top:0">Plug it into this computer with a USB-C data cable and turn it on. Flash signs it in and gives it this Wi-Fi, whether it is new, signed out, or moving to another Wi-Fi.</p>
+      <label class="field"><span>Wi-Fi name</span><input type="text" id="usb-wifi" maxlength="32" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Wi-Fi password</span><input type="password" id="usb-pass" maxlength="64" autocomplete="off" placeholder="Empty keeps the one it has for this Wi-Fi"></label>
+      <div class="row"><button type="submit" id="usb-go" class="primary">Sign in and give it the Wi-Fi</button></div>
+      <p class="note" id="usb-said" hidden></p>
+    </form>
   </div>
   <div class="pair" style="margin-top:12px">
     <div><div class="label">Address</div><div id="addresses" class="address">…</div></div>
@@ -640,6 +657,37 @@ $("#do-wake").onclick = async () => {
   }
 };
 $("#do-restart").onclick = () => signal("restart");
+// Sign it in and give it the Wi-Fi over its USB cable: Flash makes the code and hands all of it to this
+// extension's helper, which writes it to the robot. The password goes to Flash only.
+Flash.request("device-setup", "wifi").then((r) => { if (r.wifi && !$("#usb-wifi").value) $("#usb-wifi").value = r.wifi; }).catch(() => {});
+$("#usb-setup").onsubmit = async (event) => {
+  event.preventDefault();
+  const said = $("#usb-said"), go = $("#usb-go"), wifi = $("#usb-wifi").value.trim();
+  const tell = (text, bad) => { said.hidden = false; said.textContent = text; said.classList.toggle("bad", !!bad); };
+  if (!wifi) { $("#usb-wifi").focus(); return; }
+  go.disabled = true;
+  tell("Sending...");
+  let made;
+  try {
+    made = await Flash.request("device-setup", "offer", { extension: "bot", wifi, password: $("#usb-pass").value });
+  } catch (e) {
+    tell(/unknown command/i.test(e.message || "") ? "Update Flash to set it up over USB." : e.message || String(e), true);
+    go.disabled = false;
+    return;
+  }
+  $("#usb-pass").value = "";
+  const until = Date.now() + 120000;
+  while (Date.now() < until) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    let now;
+    try { now = await Flash.request("device-setup", "status", { key: made.key }); } catch { continue; }
+    if (now.line) tell(now.line, now.state === "failed");
+    if (!now.known) { tell("That setup ran out. Try again.", true); break; }
+    if (now.state === "done" || now.state === "failed") break;
+  }
+  if (Date.now() >= until) tell("The robot didn't answer. Check that it's plugged in with a data cable and turned on, then try again.", true);
+  go.disabled = false;
+};
 // Two tones from the robot's own speaker, with no Flash or voice model in the way; then what it said happened.
 $("#do-beep").onclick = () => { signal("beep"); setTimeout(() => signal("status?"), 1500); };
 $("#keep").onchange = (e) => setting("asleep", e.target.checked).catch((err) => Flash.toast(err.message));

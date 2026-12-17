@@ -325,3 +325,83 @@ def test_a_mac_kept_off_the_local_network_names_the_permission(monkeypatch):
     assert "Local Network" in said and "Privacy & Security" in said
     monkeypatch.setattr(installer.sys, "platform", "linux")
     assert "same network" in installer.unreachable("10.0.4.45", OSError(65, "No route to host"))
+
+
+FAKE_SERIAL = '''
+import os
+class SerialException(Exception):
+    pass
+class Serial:
+    def __init__(self):
+        self.port, self.baudrate, self.timeout, self.dtr, self.rts = "", 0, 0, True, True
+        self.out = []
+    def open(self):
+        assert not self.dtr and not self.rts, "opening it would restart the robot"
+    def write(self, data):
+        with open(os.environ["FAKE_SERIAL_LOG"], "ab") as log:
+            log.write(data)
+        answer = os.environ.get("FAKE_SERIAL_ANSWER", "FLASH-SETUP-PAIRED")
+        self.out.append(b"booting\\nFLASH-SETUP-HEARD\\n" + answer.encode() + b"\\n")
+    def flush(self):
+        pass
+    def read(self, n):
+        return self.out.pop(0) if self.out else b""
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        pass
+'''
+
+
+@pytest.fixture
+def usb_robot(monkeypatch, tmp_path):
+    import sys
+
+    import installer
+
+    (tmp_path / "serial.py").write_text(FAKE_SERIAL, encoding="utf-8")
+    log = tmp_path / "serial.log"
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setenv("FAKE_SERIAL_LOG", str(log))
+    monkeypatch.setattr(installer, "platformio", lambda report: [sys.executable, "-m", "platformio"])
+    monkeypatch.setattr(installer, "usb_port", lambda pio: "/dev/cu.usbmodem1")
+    reports: list[tuple] = []
+
+    def api(name, arg="", **body):
+        if arg == "take":
+            return {"wifi": "Home", "password": "hunter22", "server": "http://10.0.0.2:7433", "code": "123456"}
+        reports.append((arg, body.get("state"), body.get("line")))
+        return {"ok": True}
+
+    monkeypatch.setattr(installer.bot, "api", api)
+    return installer, reports, log
+
+
+def test_set_up_over_usb_writes_the_wifi_and_code_to_the_robot(usb_robot):
+    installer, reports, log = usb_robot
+    installer.usb_setup("k1")
+    sent = log.read_bytes().decode()
+    assert sent.startswith("FLASH-SETUP ") and sent.endswith("\n")
+    assert json.loads(sent[len("FLASH-SETUP "):]) == {
+        "ssid": "Home", "pass": "hunter22", "server": "http://10.0.0.2:7433", "code": "123456"}
+    assert reports[-1][:2] == ("report", "done")
+    assert any(state == "working" and "heard" in line for _, state, line in reports)
+    assert not any("hunter22" in str(r) for r in reports)
+
+
+def test_set_up_over_usb_says_why_the_robot_couldnt(usb_robot, monkeypatch):
+    installer, reports, _ = usb_robot
+    monkeypatch.setenv("FAKE_SERIAL_ANSWER", "FLASH-SETUP-FAILED Couldn't join that Wi-Fi. Check its name and password.")
+    installer.usb_setup("k1")
+    assert reports[-1] == ("report", "failed", "Couldn't join that Wi-Fi. Check its name and password.")
+
+
+def test_set_up_over_usb_with_no_robot_plugged_in(usb_robot, monkeypatch):
+    installer, reports, _ = usb_robot
+
+    def none(pio):
+        raise RuntimeError("No compatible USB device found.")
+
+    monkeypatch.setattr(installer, "usb_port", none)
+    installer.usb_setup("k1")
+    assert reports[-1] == ("report", "failed", "No compatible USB device found.")

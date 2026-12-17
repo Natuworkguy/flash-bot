@@ -459,10 +459,11 @@
       "robot"
     ],
     "connect": [
-      "Put Flash Bot on the robot over USB-C: scripts/bot.sh flash.",
-      "On first start it makes a Wi-Fi called Flash Bot: join it from your phone.",
-      "On the setup page, pick your Wi-Fi and type Flash's address and the code shown here."
+      "Put Flash Bot on the robot over USB-C: Install with a cable, on its page.",
+      "Keep it plugged in and press Set up over USB to sign it in and give it your Wi-Fi.",
+      "Or tap its screen, pick your Wi-Fi, and type the code shown here."
     ],
-    "app": "https://github.com/Natuworkguy/flash-bot#readme"
+    "app": "https://github.com/Natuworkguy/flash-bot#readme",
+    "usb_setup": true
   }
 }

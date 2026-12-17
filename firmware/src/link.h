@@ -25,6 +25,10 @@ bool begin();
 // Join this Wi-Fi and pair with Flash at SERVER ("192.168.1.20:7433" or a full address) with
 // CODE. Worked: saved, and it restarts (never returns). Didn't: why, to show.
 String pair(const String& wifi, const String& password, const String& server, const String& code);
+// Set up from Flash over USB: reads a "FLASH-SETUP {ssid, pass, server, code}" line from the
+// computer it is plugged into, answers "FLASH-SETUP-HEARD" and pairs. Paired, it restarts; ""
+// when no such line came, else why it didn't work (also sent back as "FLASH-SETUP-FAILED why").
+String serialSetup();
 // Only join this Wi-Fi (while setting up, the setup Wi-Fi kept up too): whether it did.
 bool tryWifi(const String& wifi, const String& password);
 // What was saved before: its Wi-Fi's name and password, and Flash's address ("" when none).

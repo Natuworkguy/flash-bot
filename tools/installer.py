@@ -7,7 +7,9 @@ the same with no cable: the firmware is built here and Flash offers it to the
 robot, which downloads it from Flash itself, so this computer never has to
 reach the robot (a robot in deep sleep is woken for it first). A robot with
 older firmware is sent it the old way, straight to it on your network; a
-cable install once gives it firmware that takes updates either way. The page can also erase the robot over USB.
+cable install once gives it firmware that takes updates either way. The page can also erase the robot over USB,
+and sign a robot plugged in over USB in to Flash and give it the Wi-Fi (Set up over USB, on Flash's Devices page
+or this extension's own).
 PlatformIO is installed in its own Python environment when needed; its first build also fetches the ESP32
 tools (a few hundred MB, once), so the first install takes several minutes
 and later ones about one.
@@ -379,6 +381,71 @@ def install() -> None:
         busy.release()
 
 
+def usb_port(pio: list[str]) -> str:
+    """The robot's USB serial port: the one plugged in, or RuntimeError with what to do."""
+
+    listed = subprocess.run([*pio, "device", "list", "--json-output"],
+                            capture_output=True, text=True, check=True, timeout=30)
+    # CoreS3's board ID and the ESP32-S3's native USB Serial/JTAG ID.
+    ports = [device["port"] for device in json.loads(listed.stdout)
+             if re.search(r"\bVID:PID=303A:(?:8119|1001)\b", device["hwid"], re.IGNORECASE)]
+    if not ports:
+        raise RuntimeError("No compatible USB device found. Connect the robot with a data cable. "
+                           "If it still doesn't appear, hold its reset button until the green light comes on.")
+    if len(ports) != 1:
+        raise RuntimeError("More than one compatible USB device found. Unplug the others and try again.")
+    return ports[0]
+
+
+def usb_setup(key: str) -> None:
+    """Sign the robot plugged in over USB in to Flash and give it the Wi-Fi: what Flash keeps under KEY
+    (taken once), written to it over its cable. How it goes is told to Flash, which the pages read."""
+
+    def report(state: str, line: str) -> None:
+        try:
+            bot.api("device-setup", "report", key=key, state=state, line=line)
+        except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+            pass  # the page says it ran out
+        print(time.strftime("%H:%M:%S"), f"Set up over USB: {state}. {line}", flush=True)
+
+    if not busy.acquire(blocking=False):
+        report("failed", "The robot is busy with its firmware. Try again when that finishes.")
+        return
+    try:
+        try:
+            given = bot.api("device-setup", "take", key=key)
+        except (OSError, ValueError, RuntimeError, urllib.error.URLError) as exc:
+            print(time.strftime("%H:%M:%S"), f"Set up over USB: couldn't get it from Flash ({exc}).", flush=True)
+            return
+        report("working", "Finding the robot over USB")
+        pio = platformio(lambda state, step="", *_: report(state, step))
+        port = usb_port(pio)
+        report("working", "Sending it to the robot")
+        line = "FLASH-SETUP " + json.dumps({"ssid": given.get("wifi", ""), "pass": given.get("password", ""),
+                                            "server": given.get("server", ""), "code": given.get("code", "")},
+                                           separators=(",", ":"))
+        process = subprocess.Popen(  # nosec B603 -- our own script, with PlatformIO's Python
+            [pio[0], str(HERE / "usb_serial.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace")
+        process.stdin.write(json.dumps({"port": port, "line": line}))
+        process.stdin.close()
+        last = {"state": "failed", "line": "The robot didn't say how it went."}
+        for raw in process.stdout:
+            try:
+                heard = json.loads(raw)
+            except ValueError:
+                continue
+            last = heard
+            report(str(heard.get("state") or "working"), str(heard.get("line") or ""))
+        process.wait(timeout=30)
+        if last.get("state") == "working":
+            report("failed", "The robot didn't say how it went. Look at its screen.")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        report("failed", str(exc))
+    finally:
+        busy.release()
+
+
 def wipe() -> None:
     """Erase all of the USB-connected robot's flash, without installing firmware."""
 
@@ -392,19 +459,10 @@ def wipe() -> None:
             raise RuntimeError("The firmware isn't in this copy of Flash Bot. Update the Flash Bot extension.")
         pio = platformio(report)
         report("working", "Finding the robot over USB")
-        listed = subprocess.run([*pio, "device", "list", "--json-output"],
-                                capture_output=True, text=True, check=True, timeout=30)
-        # CoreS3's board ID and the ESP32-S3's native USB Serial/JTAG ID.
-        ports = [device["port"] for device in json.loads(listed.stdout)
-                 if re.search(r"\bVID:PID=303A:(?:8119|1001)\b", device["hwid"], re.IGNORECASE)]
-        if not ports:
-            raise RuntimeError("No compatible USB device found. Connect the robot with a data cable. "
-                               "If it still doesn't appear, hold its reset button until the green light comes on.")
-        if len(ports) != 1:
-            raise RuntimeError("More than one compatible USB device found. Unplug the others and try again.")
-        report("working", "Erasing the robot's flash", ports[0])
+        port = usb_port(pio)
+        report("working", "Erasing the robot's flash", port)
         erased = subprocess.run(
-            [*pio, "run", "-d", str(FIRMWARE), "-e", "stackchan", "-t", "erase", "--upload-port", ports[0]],
+            [*pio, "run", "-d", str(FIRMWARE), "-e", "stackchan", "-t", "erase", "--upload-port", port],
             capture_output=True, text=True, check=False, timeout=900,
             env={**os.environ, "PLATFORMIO_NO_ANSI": "1"})
         if erased.returncode != 0:
@@ -442,7 +500,11 @@ def main() -> None:
                         continue
                     if event.get("type") != "extension-signal" or event.get("name") != "bot":
                         continue
-                    if event.get("signal") == "firmware-wipe" and not event.get("from"):
+                    if event.get("signal") == "usb-setup" and not event.get("from"):
+                        print(time.strftime("%H:%M:%S"), "Heard: Set up over USB.", flush=True)
+                        key = str((event.get("data") or {}).get("key") or "")
+                        threading.Thread(target=usb_setup, args=(key,), daemon=True).start()
+                    elif event.get("signal") == "firmware-wipe" and not event.get("from"):
                         print(time.strftime("%H:%M:%S"), "Heard: Wipe with a cable.", flush=True)
                         threading.Thread(target=wipe, daemon=True).start()
                     elif event.get("signal") == "firmware-install":

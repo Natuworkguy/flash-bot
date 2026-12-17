@@ -323,7 +323,7 @@ String serialSetup() {
       continue;
     }
     String line = serialLine;
-    serialLine = "";
+    serialLine = "";  // the password is kept only in its Wi-Fi store, once paired
     line.trim();
     if (!line.startsWith("FLASH-SETUP ")) continue;
     JsonDocument doc;

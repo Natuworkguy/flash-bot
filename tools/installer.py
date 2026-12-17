@@ -429,6 +429,8 @@ def usb_setup(key: str) -> None:
             text=True, encoding="utf-8", errors="replace")
         process.stdin.write(json.dumps({"port": port, "line": line}))
         process.stdin.close()
+        # Handed on: the password is the robot's now, and nothing here keeps it.
+        del line, given
         last = {"state": "failed", "line": "The robot didn't say how it went."}
         for raw in process.stdout:
             try:

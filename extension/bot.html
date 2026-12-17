@@ -190,6 +190,11 @@
   .usb-setup .row { justify-content: flex-start; margin-top: 14px; }
   .usb-setup .note { text-align: left; margin: 10px 0 0; }
   .usb-setup .note.bad { color: var(--del, #d9534f); }
+  .usb-setup .here { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 13px; color: var(--text-2); cursor: pointer; }
+  .usb-setup .here input { margin: 0; flex: none; accent-color: var(--accent); }
+  .usb-setup .warn { margin: 12px 0 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, #e0a030 45%, transparent); border-radius: 10px;
+    background: color-mix(in srgb, #e0a030 8%, transparent); font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+  .usb-setup [hidden] { display: none; }
   .code { font: 500 32px/1.1 var(--mono); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
   .address { font: 500 15px/1.35 var(--mono); word-break: break-all; }
   .steps { margin: 0; padding-left: 18px; color: var(--text-2); display: grid; gap: 8px; }
@@ -462,7 +467,9 @@
       <h3>Or set it up from here, over its cable</h3>
       <p class="note" style="margin-top:0">Plug it into this computer with a USB-C data cable and turn it on. Flash signs it in and gives it this Wi-Fi, whether it is new, signed out, or moving to another Wi-Fi.</p>
       <label class="field"><span>Wi-Fi name</span><input type="text" id="usb-wifi" maxlength="32" autocomplete="off" spellcheck="false"></label>
-      <label class="field"><span>Wi-Fi password</span><input type="password" id="usb-pass" maxlength="64" autocomplete="off" placeholder="Empty keeps the one it has for this Wi-Fi"></label>
+      <label class="field" id="usb-pass-field"><span>Wi-Fi password</span><input type="password" id="usb-pass" maxlength="64" autocomplete="off" placeholder="Empty keeps the one it has for this Wi-Fi"></label>
+      <label class="here"><input type="checkbox" id="usb-here"> Use the password saved on this computer</label>
+      <p class="warn" id="usb-warn" hidden>Flash reads this Wi-Fi's saved password from this computer when you press the button below, and hands it straight to the robot over its cable. It never goes through this page, and Flash doesn't keep it. Your computer may ask you to allow it.</p>
       <div class="row"><button type="submit" id="usb-go" class="primary">Sign in and give it the Wi-Fi</button></div>
       <p class="note" id="usb-said" hidden></p>
     </form>
@@ -660,6 +667,12 @@ $("#do-restart").onclick = () => signal("restart");
 // Sign it in and give it the Wi-Fi over its USB cable: Flash makes the code and hands all of it to this
 // extension's helper, which writes it to the robot. The password goes to Flash only.
 Flash.request("device-setup", "wifi").then((r) => { if (r.wifi && !$("#usb-wifi").value) $("#usb-wifi").value = r.wifi; }).catch(() => {});
+$("#usb-here").onchange = () => {
+  const here = $("#usb-here").checked;
+  $("#usb-pass-field").hidden = here;
+  $("#usb-warn").hidden = !here;
+  if (here) $("#usb-pass").value = "";
+};
 $("#usb-setup").onsubmit = async (event) => {
   event.preventDefault();
   const said = $("#usb-said"), go = $("#usb-go"), wifi = $("#usb-wifi").value.trim();
@@ -669,7 +682,9 @@ $("#usb-setup").onsubmit = async (event) => {
   tell("Sending...");
   let made;
   try {
-    made = await Flash.request("device-setup", "offer", { extension: "bot", wifi, password: $("#usb-pass").value });
+    made = await Flash.request("device-setup", "offer", $("#usb-here").checked
+      ? { extension: "bot", wifi, from_computer: true }
+      : { extension: "bot", wifi, password: $("#usb-pass").value });
   } catch (e) {
     tell(/unknown command/i.test(e.message || "") ? "Update Flash to set it up over USB." : e.message || String(e), true);
     go.disabled = false;

@@ -46,6 +46,7 @@ ROBOT_PORT = 81         # the robot's camera server, which takes updates the old
 WAKE_WAIT = 20 * 60     # seconds a robot in deep sleep may take to check in and wake
 PULL_START = 25         # seconds for the robot to start fetching it, once told
 SETTLE = 20             # seconds after a robot wakes before it hears Flash again
+STALL = 60              # seconds a download may make no progress before it counts as stopped
 POLL = 1.0
 CHUNK = 16 * 1024
 pause = time.sleep      # waiting (tests wait less)
@@ -143,6 +144,9 @@ def build(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]
             tell("working", step, line, int(written.group(1)) if written else -1)
             said = time.monotonic()
     process.wait()
+    if process.returncode == 0 and tail:
+        # Quick lines at the end are skipped above: the last one said, so the page isn't left on an old one.
+        tell("working", step, tail[-1])
     if process.returncode != 0 and errors:
         # The compiler's own words first: the tail only says which file stopped it.
         return False, errors + ["", *tail[-4:]]
@@ -192,6 +196,7 @@ def pull(where: dict, asked: float) -> bool:
         bot.signal("update", key=key, fetch=path, size=size)
         told_at, retold, woke_at = time.monotonic(), False, 0.0
         fetched_at, said = 0.0, -1
+        last_sent, moved_at, waited_said = 0, 0.0, 0.0
         while True:
             pause(POLL)
             now = time.monotonic()
@@ -203,6 +208,11 @@ def pull(where: dict, asked: float) -> bool:
                 raise OSError(f"The robot didn't take it: {result.get('why') or 'it failed'}. It still has its "
                               "old firmware.")
             sent = int(got.get("sent") or 0)
+            if sent != last_sent:
+                last_sent, moved_at = sent, now
+            elif sent and not got.get("fetched") and now - moved_at > STALL:
+                raise OSError(f"The robot stopped downloading at {sent // 1024} of {size // 1024} KB. It still has "
+                              "its old firmware. Try again; if it keeps stopping, bring it nearer the Wi-Fi.")
             if sent:
                 percent = min(100, sent * 100 // max(1, size))
                 if percent != said:
@@ -215,9 +225,11 @@ def pull(where: dict, asked: float) -> bool:
                         raise OSError("The robot downloaded it but never said whether it took. If it restarted, "
                                       "it has the new firmware.")
                 continue
-            if now - told_at < PULL_START:
-                continue
-            if woke_at and now - woke_at < SETTLE:
+            if (now - told_at < PULL_START or (woke_at and now - woke_at < SETTLE)):
+                if now - waited_said >= 5:
+                    tell("working", "Waiting for the robot to start downloading",
+                         f"Told it {int(now - told_at)} s ago")
+                    waited_said = now
                 continue
             if woke_at:
                 # Awake now, and its line to Flash open again: told once more.
@@ -262,6 +274,7 @@ def send(firmware: bytes, where: dict) -> None:
     address = where.get("address", "")
     if not address:
         raise OSError("Flash doesn't know the robot's address yet. Is it on, and connected to Flash?")
+    tell("working", "Sending it to the robot over Wi-Fi", f"Connecting to it at {address}")
     key = secrets.token_hex(16)
     bot.signal("update", key=key)
     pause(1.0)
@@ -316,6 +329,7 @@ def install_wifi() -> None:
         if not ok or not BUILT.exists():
             tell("failed", first_error(tail), "\n".join(tail))
             return
+        tell("working", "Built. Telling the robot to download it", "", -1)
         if not pull(where, asked):
             send(BUILT.read_bytes(), where)
         tell("done", "Updated. The robot is restarting into it.")

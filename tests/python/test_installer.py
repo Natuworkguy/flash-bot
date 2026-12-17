@@ -466,3 +466,14 @@ def test_usb_port_never_takes_another_device(monkeypatch):
 
     monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Done)
     assert installer.usb_port(["pio"]) == "/dev/cu.usbmodem1"
+
+
+def test_a_download_that_stops_halfway_says_so_instead_of_waiting_forever(monkeypatch):
+    import installer
+
+    flash = FakeFlashFiles(installer, monkeypatch, fetches=False)
+    flash.sent = 400  # started, then nothing more
+    clock = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(installer.time, "monotonic", lambda: next(clock))
+    with pytest.raises(OSError, match="stopped downloading at 0 of 0 KB.*old firmware"):
+        installer.pull({"id": "r1"}, time.time())

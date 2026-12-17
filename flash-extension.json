@@ -465,6 +465,7 @@
       "Or tap its screen, pick your Wi-Fi, and type the code shown here."
     ],
     "app": "https://github.com/Natuworkguy/flash-bot#readme",
-    "usb_setup": true
+    "usb_setup": true,
+    "plays_music": true
   }
 }

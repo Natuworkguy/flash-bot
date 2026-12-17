@@ -30,6 +30,7 @@ volatile uint8_t loudness = 200;  // the speaker's volume, 0..255
 // Music from Flash's own player (see voice.h). Under sayLock: musicPath, musicName.
 String musicPath, musicName;
 volatile int musicRate = 24000, musicVol = -1;
+volatile uint32_t musicStartMs = 0;  // when the song now playing was first heard (millis), or 0
 volatile bool pendingMusic = false, musicWait = false, musicStopNow = false, musicOn = false, musicHolding = false,
               pendingRelease = false;
 
@@ -319,7 +320,10 @@ void musicNow() {
       }
     }
     bool ended = !in->connected() && !in->available();
-    if (!started && (fill >= RING / 2 || ended)) started = true;
+    if (!started && (fill >= RING / 2 || ended)) {
+      started = true;
+      musicStartMs = millis() | 1;  // heard from now: Flash's clock counts from here
+    }
     if (started && M5.Speaker.isPlaying(1) < 2 && (fill >= SLICE * 2 || (ended && fill >= 2))) {
       size_t bytes = min(fill, SLICE * 2) & ~(size_t)1;
       uint8_t* to = (uint8_t*)slices[next];
@@ -340,6 +344,7 @@ void musicNow() {
   M5.Speaker.stop(1);
   http.end();
   musicOn = false;
+  musicStartMs = 0;
   micOn();
   if (interrupted) {
     musicHolding = true;
@@ -610,6 +615,7 @@ void musicVolume(int percent) {
   M5.Speaker.setChannelVolume(1, musicVol * 255 / 100);
 }
 bool musicPlaying() { return musicOn || pendingMusic; }
+uint32_t musicStartedMs() { return musicStartMs; }
 bool musicWaiting() { return pendingMusic && musicWait; }
 bool musicHeld() { return musicHolding; }
 void musicRelease() {

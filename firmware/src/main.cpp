@@ -25,6 +25,7 @@
 #include "link.h"
 #include "onboard.h"
 #include "ota.h"
+#include "player.h"
 #include "remote.h"
 #include "mood.h"
 #include "menu.h"
@@ -1287,7 +1288,8 @@ static void onEvent(const Event& e) {
              !strcmp(e.id, "look") || !strcmp(e.id, "emote") || !strcmp(e.id, "servo") || !strcmp(e.id, "beep") ||
              !strcmp(e.id, "timer") || !strcmp(e.id, "timers-off") || !strcmp(e.id, "show") ||
              !strcmp(e.id, "home-here") || !strcmp(e.id, "home") || !strcmp(e.id, "listen") || !strcmp(e.id, "focus") ||
-             !strcmp(e.id, "music") || !strcmp(e.id, "music-stop") || !strcmp(e.id, "music-volume")) {
+             !strcmp(e.id, "music") || !strcmp(e.id, "music-stop") || !strcmp(e.id, "music-volume") ||
+             !strcmp(e.id, "music-state")) {
       JsonDocument data;
       deserializeJson(data, e.text);
       if (!strcmp(e.id, "listen")) {
@@ -1334,6 +1336,7 @@ static void onEvent(const Event& e) {
         if (!mood.held()) {
           Voice::music(data["path"] | "", data["rate"] | 24000, data["title"] | "", data["volume"] | -1,
                        waitingReply || Voice::speaking());
+          Player::song(data);  // and its player on the screen
           musicAsked = millis();
           statusWanted = true;
         }
@@ -1342,6 +1345,8 @@ static void onEvent(const Event& e) {
         statusWanted = true;
       } else if (!strcmp(e.id, "music-volume")) {
         Voice::musicVolume(data["volume"] | 70);
+      } else if (!strcmp(e.id, "music-state")) {
+        Player::state(data);  // paused, moved on, somewhere else: its player shows what Flash says
       } else if (!strcmp(e.id, "timer")) {
         addTimer(data["seconds"] | 0.0f, data["label"] | "", data["alarm"] | false);
         statusWanted = true;
@@ -1531,6 +1536,7 @@ void setup() {
   if (booting(BOOT_CARDS)) Cards::begin();
   booting(BOOT_REMOTE);
   Remote::begin();
+  Player::begin();
   booting(BOOT_WIFI);
   if (!Link::begin()) {
     bootStep = BOOT_DONE;  // setting up waits for you, as long as it takes
@@ -1745,8 +1751,21 @@ void loop() {
   static bool touchLatched = false, shakeLatched = false;
   if (touch.wasPressed() || touch.wasClicked() || touch.wasHold()) latched = touch, touchLatched = true;
   if (shook()) shakeLatched = true;
+  // Talking, or showing it something: its face has the screen, not the player.
+  bool faceFirst = mood.state() == State::Listening || mood.state() == State::Speaking || Voice::speaking() ||
+                   mood.asking().length() || face.showingArt() || Remote::showing() || Enrol::active() ||
+                   Ota::active();
+  bool talk = false;
+  Player::tick(Voice::musicStartedMs());
   if (Menu::active() || FacePick::active()) {
     // The menu (or Face ID's picker) has the screen: its touches are its own.
+  } else if (Player::showing(faceFirst) && !screenOff && Player::touch(touch, talk)) {
+    // Its player: the presses go to Flash. Talk listens, as its name does (the music holds).
+    if (talk && !mood.held()) {
+      mood.wake(t);
+      Voice::listen(true);
+    }
+    touchLatched = false;
   } else if (touch.wasClicked() && Ota::active() && !Ota::finished()) {
     Ota::hide();  // getting it ready on the computer: a tap puts that away (sending, it stays)
     touchLatched = false;
@@ -1769,6 +1788,9 @@ void loop() {
     artUntil = 0;
   } else if (touch.wasClicked() && mood.asking().length() && face.answerAt(touch.x, touch.y)) {
     answer(face.answerAt(touch.x, touch.y), t);
+    touchLatched = false;
+  } else if (touch.wasClicked() && Player::away() && !faceFirst) {
+    Player::show();  // its player was put away: a tap brings it back (talk is on it)
     touchLatched = false;
   } else if (touch.wasClicked() && (wakeByTap || Voice::musicPlaying()) && !mood.held() &&
              mood.state() != State::Listening && mood.state() != State::Speaking) {
@@ -2122,6 +2144,12 @@ void loop() {
         // Learning someone's face: the ring and the arrow over what it sees, instead of its face.
         Camera::previewOn(true);
         Enrol::draw(face.canvas(), face.eyeColour());
+        face.present();
+      } else if (Player::showing(mood.state() == State::Listening || mood.state() == State::Speaking ||
+                                 Voice::speaking() || mood.asking().length() || face.showingArt())) {
+        // Music playing on it: its player, instead of its face, until it is put away or talks.
+        Camera::previewOn(false);
+        Player::draw(face.canvas(), face.eyeColour());
         face.present();
       } else {
         Camera::previewOn(false);

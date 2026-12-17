@@ -59,6 +59,7 @@ void musicStop();
 // The music's own volume, 0 to 100 (its speaker's Volume setting is over it).
 void musicVolume(int percent);
 bool musicPlaying();   // playing, or about to
+uint32_t musicStartedMs();  // when what plays was first heard (millis), 0 while nothing does
 bool musicWaiting();   // waiting for start()
 bool musicHeld();      // stopped to talk: Flash holds the song
 void musicRelease();   // the talk is over: Flash plays it on from where it was

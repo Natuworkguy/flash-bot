@@ -46,6 +46,9 @@ ROBOT_PORT = 81         # the robot's camera server, which takes updates the old
 WAKE_WAIT = 20 * 60     # seconds a robot in deep sleep may take to check in and wake
 PULL_START = 25         # seconds for the robot to start fetching it, once told
 SETTLE = 20             # seconds after a robot wakes before it hears Flash again
+# Said when the old way fails too: firmware from before downloading updates itself is put right once by cable.
+CABLE_ONCE = (" If it keeps failing, use Install with a cable once: firmware from then on downloads its updates "
+              "from Flash.")
 STALL = 60              # seconds a download may make no progress before it counts as stopped
 POLL = 1.0
 CHUNK = 16 * 1024
@@ -197,6 +200,7 @@ def pull(where: dict, asked: float) -> bool:
         told_at, retold, woke_at = time.monotonic(), False, 0.0
         fetched_at, said = 0.0, -1
         last_sent, moved_at, waited_said = 0, 0.0, 0.0
+        waiting = "Waiting for the robot to start downloading"
         while True:
             pause(POLL)
             now = time.monotonic()
@@ -227,8 +231,7 @@ def pull(where: dict, asked: float) -> bool:
                 continue
             if (now - told_at < PULL_START or (woke_at and now - woke_at < SETTLE)):
                 if now - waited_said >= 5:
-                    tell("working", "Waiting for the robot to start downloading",
-                         f"Told it {int(now - told_at)} s ago")
+                    tell("working", waiting, f"Told it {int(now - told_at)} s ago")
                     waited_said = now
                 continue
             if woke_at:
@@ -250,6 +253,7 @@ def pull(where: dict, asked: float) -> bool:
                 retold = True
                 bot.signal("update", key=key, fetch=path, size=size)
                 told_at = now
+                waiting = "The robot didn't start it: telling it once more"
                 continue
             if retold and heard > asked + 2:
                 return False
@@ -297,14 +301,16 @@ def send(firmware: bytes, where: dict) -> None:
         answer = connection.getresponse()
         text = answer.read().decode("utf-8", "replace").strip()
     except (OSError, http.client.HTTPException) as exc:
-        raise OSError(unreachable(address, exc)) from None
+        why = unreachable(address, exc)
+        raise OSError(why if "cable" in why else why + CABLE_ONCE) from None
     finally:
         connection.close()
     if answer.status == 404 or (answer.status == 403 and "key" not in text):
         raise OSError("The robot's firmware is too old to update over Wi-Fi. Install it with the cable once; "
                       "after that, Wi-Fi works.")
     if answer.status != 200:
-        raise OSError(f"The robot didn't take it: {text or answer.status}. It still has its old firmware.")
+        raise OSError(f"The robot didn't take it: {text or answer.status}. It still has its old firmware."
+                      + CABLE_ONCE)
 
 
 def install_wifi() -> None:
@@ -331,6 +337,8 @@ def install_wifi() -> None:
             return
         tell("working", "Built. Telling the robot to download it", "", -1)
         if not pull(where, asked):
+            tell("working", "The robot's firmware doesn't download updates itself: sending it straight to the "
+                            "robot instead")
             send(BUILT.read_bytes(), where)
         tell("done", "Updated. The robot is restarting into it.")
     except (OSError, RuntimeError, subprocess.SubprocessError, urllib.error.URLError) as exc:

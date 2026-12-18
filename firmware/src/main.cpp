@@ -506,6 +506,7 @@ static void settingsTask(void*) {
         homeLearn = values["home_learn"] | true;
         followFace = values["follow"] | false;
         greetAloud = values["greet_aloud"] | false;
+        Voice::ringSound(values["ring_sound"] | false);
         head.restWhenStill(values["rest_motors"] | true);
         Voice::volume(values["volume"] | 80);
         Body::brightness(values["lights"] | 40);
@@ -1167,6 +1168,7 @@ static void onEvent(const Event& e) {
   }
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "screen_off")) setScreenOff(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "greet_aloud")) greetAloud = e.text == "true";
+  else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "ring_sound")) Voice::ringSound(e.text == "true");
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "rest_motors")) head.restWhenStill(e.text != "false");
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "volume")) Voice::volume(e.text.toInt());
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "lights")) Body::brightness(e.text.toInt());

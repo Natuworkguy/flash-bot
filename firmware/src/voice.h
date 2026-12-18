@@ -29,8 +29,10 @@ void hush();
 // Two short tones from its speaker, straight from the robot (no Flash, no voice model): whether the
 // speaker itself works.
 void beep();
-// Rings (a timer or alarm going off) until stopRinging(), or a minute.
+// Rings (a timer or alarm going off) until stopRinging(), or a minute: its jingle, when
+// ringSound(true) (the "Timer and alarm sound" setting, off by default), else silently.
 void ring();
+void ringSound(bool on);
 // A little tune of its own: 0 a clatter, 1 a win, 2 a loss, 3 a dance
 // (about 9.6 s), 4 a tick.
 void tune(int which);

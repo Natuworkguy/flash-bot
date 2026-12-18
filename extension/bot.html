@@ -366,6 +366,9 @@
     <label class="keep" style="margin:12px 0 0"><input type="checkbox" id="greet-aloud"> Say hello aloud</label>
     <p class="note" style="text-align:left;margin:0;flex-basis:100%">When someone it knows comes into view after a while away, it
       says "Hi" and their name out loud, as well as on its screen.</p>
+    <label class="keep" style="margin:12px 0 0"><input type="checkbox" id="ring-sound"> Timer and alarm sound</label>
+    <p class="note" style="text-align:left;margin:0;flex-basis:100%">When a timer or alarm rings, it plays a short jingle until
+      it's stopped. Off, its screen still shows what rings.</p>
     <label class="vol-row"><span>Volume</span><input type="range" id="volume" min="0" max="100" step="5" value="80"><output id="volume-n">80</output></label></div>
 
   <h2>Lights and touch</h2>
@@ -502,7 +505,7 @@ const ctx = $("#face").getContext("2d");
 
 // Settings a robot can keep of its own (its eyes, voice, sleep, lights, head): the rest are shared.
 const OWN_ABLE = ["eyes", "sleep", "screen_off", "wake_by", "asleep", "volume", "lights", "lights_off", "deep_sleep",
-  "night_camera", "greet_aloud", "follow", "home_learn", "rest_motors", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
+  "night_camera", "greet_aloud", "ring_sound", "follow", "home_learn", "rest_motors", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
 let robotsKnown = [];  // the paired robots, as Flash lists them
 let chosenRobot = "";  // the one this page is about (its id)
 let prefs = {};        // the "prefs" setting: {hide_face_menu, only_when_asked, robots: {id: {setting: value}}}
@@ -618,6 +621,7 @@ Flash.on("*", (e) => {
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-enrol") showEnrol(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "faces" && liveKey) showTags(e.data || {});
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "greet_aloud") $("#greet-aloud").checked = !!e.value;
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "ring_sound") $("#ring-sound").checked = !!e.value;
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "rest_motors") $("#rest-motors").checked = e.value !== false;
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "lights_off") { lightsOff = String(e.value || "").split(",").filter(Boolean); showReactions(); }
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "lights") { $("#lights").value = e.value; $("#lights-n").textContent = e.value; }
@@ -1199,6 +1203,7 @@ function irHeard(d) {
 }
 
 $("#greet-aloud").onchange = (e) => setting("greet_aloud", e.target.checked).catch((err) => Flash.toast(err.message));
+$("#ring-sound").onchange = (e) => setting("ring_sound", e.target.checked).catch((err) => Flash.toast(err.message));
 $("#rest-motors").onchange = (e) => setting("rest_motors", e.target.checked).catch((err) => Flash.toast(err.message));
 $("#volume").oninput = (e) => { $("#volume-n").textContent = e.target.value; };
 $("#volume").onchange = (e) => setting("volume", Number(e.target.value)).catch((err) => Flash.toast(err.message));
@@ -1377,6 +1382,7 @@ async function setEyeColour(hex) {
     $("#voice-out").checked = !!(mine && mine.values && mine.values.voice_out);
     $("#voice-in").checked = !!(mine && mine.values && mine.values.voice_in);
     $("#greet-aloud").checked = !!(mine && mine.values && mine.values.greet_aloud);
+    $("#ring-sound").checked = !!(mine && mine.values && mine.values.ring_sound);
     $("#rest-motors").checked = !(mine && mine.values && mine.values.rest_motors === false);
     showLimits(mine && mine.values && mine.values.prefs);
     const lit = mine && mine.values && typeof mine.values.lights === "number" ? mine.values.lights : 40;

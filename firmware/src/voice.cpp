@@ -368,21 +368,38 @@ void beepNow() {
   noteSpoke("speaker test: played two tones");
 }
 
-// A timer or alarm: two rising notes, a pause, again, until stopped or a minute is up.
+// A timer or alarm's jingle, its own: a melody with a soft line under it, {Hz, ms, Hz below}.
+struct Chime {
+  uint16_t hz, ms, low;
+};
+const Chime JINGLE[] = {{784, 160, 392},  {988, 160, 494},  {1175, 160, 587}, {988, 160, 494},
+                        {1047, 160, 523}, {1319, 160, 659}, {1175, 480, 392}, {0, 160, 0},
+                        {1047, 160, 523}, {988, 160, 494},  {880, 160, 440},  {988, 160, 494},
+                        {784, 640, 392}};
+volatile bool ringAloud = false;  // "Timer and alarm sound": off unless it is turned on
+
+// Plays the jingle, a pause, again, until stopped or a minute is up. Quiet when the sound is off:
+// its screen still shows what rings.
 void ringNow() {
-  if (!speakerOn()) {
+  if (!ringAloud || !speakerOn()) {
+    ringOn = false;  // nothing to hear, so nothing to stop
     micOn();
-    ringOn = false;
     return;
   }
+  uint8_t was = M5.Speaker.getChannelVolume(1);
+  M5.Speaker.setChannelVolume(1, 110);  // the line under it, softer
   uint32_t start = millis();
   while (ringOn && millis() - start < 60000) {
-    M5.Speaker.tone(988, 160);
-    delay(200);
-    M5.Speaker.tone(1319, 220);
-    for (int i = 0; i < 70 && ringOn; i++) delay(10);
+    for (const Chime& n : JINGLE) {
+      if (!ringOn) break;
+      if (n.hz) M5.Speaker.tone(n.hz, n.ms - 25, 0, true);
+      if (n.low) M5.Speaker.tone(n.low, n.ms - 25, 1, true);
+      for (uint16_t t = 0; t < n.ms && ringOn; t += 10) delay(10);
+    }
+    for (int i = 0; i < 150 && ringOn; i++) delay(10);  // a breath between
   }
   M5.Speaker.stop();
+  M5.Speaker.setChannelVolume(1, was);
   ringOn = false;
   micOn();
 }
@@ -574,6 +591,7 @@ void stopRinging() {
   pendingRing = false;
 }
 bool ringing() { return ringOn; }
+void ringSound(bool on) { ringAloud = on; }
 
 String lastSpoke() {
   xSemaphoreTake(spokeLock, portMAX_DELAY);

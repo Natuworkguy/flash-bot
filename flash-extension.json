@@ -95,6 +95,13 @@
       "help": "When someone it knows comes into view after a while away, it says \"Hi\" and their name out loud, as well as on its screen. The first time it sees its owner of a morning, it gives a short spoken briefing instead: what's on today and what's waiting."
     },
     {
+      "id": "ring_sound",
+      "label": "Timer and alarm sound",
+      "type": "switch",
+      "default": false,
+      "help": "When a timer or alarm rings, it plays a short jingle until it's stopped (a minute at most). Off, its screen still shows what rings, with Stop and Snooze."
+    },
+    {
       "id": "prefs",
       "label": "Flash Bot page preferences",
       "type": "text",

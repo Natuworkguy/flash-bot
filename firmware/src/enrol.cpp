@@ -3,10 +3,13 @@
 #include <ArduinoJson.h>
 
 #include "eyes.h"
+#include "screen.h"
 
 namespace {
+// Its background: dark grey, or black with Black background on.
+inline uint16_t bg() { return Screen::bg(); }
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-const uint16_t BG = rgb(0x14, 0x14, 0x13), DIM = rgb(0x3a, 0x3a, 0x37), TEXT = rgb(0xf5, 0xf4, 0xef);
+const uint16_t DIM = rgb(0x3a, 0x3a, 0x37), TEXT = rgb(0xf5, 0xf4, 0xef);
 constexpr int SIDES = 8, CX = 160, CY = 98, RING = 72, OUTER_RING = 90, FACE = 50;
 constexpr uint32_t STALE = 1500;   // ms without an update, and it goes
 constexpr uint32_t LINGER = 1800;  // ms it stays once finished
@@ -75,8 +78,8 @@ void draw(M5Canvas& c, uint16_t accent) {
   portEXIT_CRITICAL(&lock);
   // What it sees behind it (dimmed, the faces boxed), so you can see yourself in it; else plain.
   bool picture = Camera::preview(c, accent);
-  if (!picture) c.fillScreen(BG);
-  else c.fillRect(0, 196, 320, 44, BG);  // under the words, so they read whatever is behind
+  if (!picture) c.fillScreen(bg());
+  else c.fillRect(0, 196, 320, 44, bg());  // under the words, so they read whatever is behind
   // The ring: the person's right is the screen's right (it faces them), up is up.
   const float step = 2 * PI / SIDES, gap = 0.16f;
   for (int i = 0; i < SIDES * shown.rings; i++) {

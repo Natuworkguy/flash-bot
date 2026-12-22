@@ -28,6 +28,7 @@
 #include "player.h"
 #include "ring.h"
 #include "remote.h"
+#include "screen.h"
 #include "mood.h"
 #include "menu.h"
 #include "viewer.h"
@@ -509,6 +510,8 @@ static void settingsTask(void*) {
         Voice::ringSound(values["ring_sound"] | false);
         head.restWhenStill(values["rest_motors"] | true);
         Voice::volume(values["volume"] | 80);
+        Screen::corners(values["corners"] | 0);
+        Screen::black(values["black_background"] | false);
         Body::brightness(values["lights"] | 40);
         setLightsOff(values["lights_off"] | "");
         setDeepSleep(values["deep_sleep"] | "");
@@ -1171,6 +1174,8 @@ static void onEvent(const Event& e) {
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "ring_sound")) Voice::ringSound(e.text == "true");
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "rest_motors")) head.restWhenStill(e.text != "false");
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "volume")) Voice::volume(e.text.toInt());
+  else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "corners")) Screen::corners(e.text.toInt());
+  else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "black_background")) Screen::black(e.text == "true");
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "lights")) Body::brightness(e.text.toInt());
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "lights_off")) setLightsOff(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "deep_sleep")) setDeepSleep(e.text);
@@ -1520,6 +1525,7 @@ void setup() {
   if (M5.Display.width() < M5.Display.height()) M5.Display.setRotation((M5.Display.getRotation() + 1) & 3);
   M5.Display.setBrightness(120);
   M5.Power.setExtOutput(true);
+  Screen::begin();  // its corners and background, as last set, from the first picture on
   face.begin();
   resetIfHeld();
   face.message("Flash Bot", "Waking up...");

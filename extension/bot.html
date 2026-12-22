@@ -33,7 +33,7 @@
   .bot { position: relative; width: 300px; display: grid; justify-items: center; }
   .head { width: 300px; height: 236px; border-radius: 34px; background: #e9e4da; padding: 14px; box-shadow: 0 14px 30px rgba(0,0,0,.35), inset 0 -6px 0 rgba(0,0,0,.08);
           transform-style: preserve-3d; transition: transform 0.18s linear; position: relative; z-index: 1; }
-  .head canvas { width: 272px; height: 204px; border-radius: 18px; display: block; background: #141413; }
+  .head canvas { width: 272px; height: 204px; border-radius: 3px; display: block; background: #141413; }
   .base { width: 210px; height: 58px; margin-top: -10px; border-radius: 0 0 40px 40px; background: #dcd6ca; box-shadow: 0 10px 22px rgba(0,0,0,.3); }
   .state { margin-top: 12px; font-size: 12px; color: var(--text-3); text-align: center; min-height: 18px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
@@ -412,6 +412,16 @@
   <h2>Eye colour</h2>
   <div class="card"><div class="swatches" id="swatches"></div><p class="note" style="text-align:left">The robot changes as you pick.</p></div>
 
+  <h2>Screen</h2>
+  <div class="card">
+    <label class="vol-row" style="margin:0"><span>Corners</span><input type="range" id="corners" min="0" max="60" step="1" value="0"><output id="corners-n">0</output></label>
+    <p class="note" style="text-align:left;margin:10px 0 0">Its screen is square: this draws the pixels outside a rounded corner in black,
+      so it looks rounded. 0 keeps it square.</p>
+    <label class="keep" style="margin:14px 0 0"><input type="checkbox" id="black-bg"> Black background</label>
+    <p class="note" style="text-align:left;margin:0">Its face, cards and other screens draw on black instead of dark grey.
+      The face above shows both as you change them.</p>
+  </div>
+
   <h2>Sleep</h2>
   <div class="card sleep-row"><label for="sleep">Falls asleep after</label><select id="sleep"></select>
     <label for="screen-off">Screen goes black</label><select id="screen-off"></select>
@@ -452,7 +462,7 @@
     <div class="fw-bar" id="fw-bar" hidden><div id="fw-fill"></div></div>
     <pre class="fw-log" id="fw-log" hidden></pre>
     <p class="note" style="text-align:left;margin:8px 0 0" id="fw-built"></p>
-    <p class="note" style="text-align:left;margin:8px 0 0">Builds its firmware on this computer and puts it on the robot. <b>Update over Wi-Fi</b>
+    <p class="note" style="text-align:left;margin:8px 0 0">Gets the newest Flash Bot from its repo first (the extension and the firmware in it), then builds that firmware on this computer and puts it on the robot. <b>Update over Wi-Fi</b>
       sends it over your network, no cable: the robot shows how far, and restarts into it (if anything goes wrong, it keeps the
       firmware it has). The very first install, or one from before Wi-Fi updates, needs <b>Install with a cable</b>: plug it into
       this computer over USB-C (a cable that carries data, not a charge-only one). The first build takes several minutes (it gets
@@ -504,7 +514,7 @@ const ctx = $("#face").getContext("2d");
 // --- Several robots: which one this page is about, and settings each keeps of its own --------------
 
 // Settings a robot can keep of its own (its eyes, voice, sleep, lights, head): the rest are shared.
-const OWN_ABLE = ["eyes", "sleep", "screen_off", "wake_by", "asleep", "volume", "lights", "lights_off", "deep_sleep",
+const OWN_ABLE = ["eyes", "corners", "black_background", "sleep", "screen_off", "wake_by", "asleep", "volume", "lights", "lights_off", "deep_sleep",
   "night_camera", "greet_aloud", "ring_sound", "follow", "home_learn", "rest_motors", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
 let robotsKnown = [];  // the paired robots, as Flash lists them
 let chosenRobot = "";  // the one this page is about (its id)
@@ -640,6 +650,8 @@ Flash.on("*", (e) => {
     if (d.new) Flash.toast(`A new card: choose what "${d.name}" does.`);
   }
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "volume") { $("#volume").value = e.value; $("#volume-n").textContent = e.value; }
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "corners" && !("corners" in (ownOf(chosenRobot) || {}))) showScreen(e.value, undefined);
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "black_background" && !("black_background" in (ownOf(chosenRobot) || {}))) showScreen(undefined, e.value);
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "asleep") $("#keep").checked = !!e.value;
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "find_faces") $("#find-faces").checked = e.value !== false;
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "night_camera" && $("#night-cam").options.length) $("#night-cam").value = e.value;
@@ -1205,6 +1217,18 @@ function irHeard(d) {
 $("#greet-aloud").onchange = (e) => setting("greet_aloud", e.target.checked).catch((err) => Flash.toast(err.message));
 $("#ring-sound").onchange = (e) => setting("ring_sound", e.target.checked).catch((err) => Flash.toast(err.message));
 $("#rest-motors").onchange = (e) => setting("rest_motors", e.target.checked).catch((err) => Flash.toast(err.message));
+// Its corners and background: the face above follows as the slider moves, the robot once it is let go.
+function showScreen(corners, black) {
+  if (corners !== undefined) { $("#corners").value = +corners || 0; $("#corners-n").textContent = +corners || 0; }
+  if (black !== undefined) $("#black-bg").checked = black === true || black === "true";
+  FlashBotFace.setScreen(corners, black);
+}
+$("#corners").oninput = (e) => showScreen(e.target.value, undefined);
+$("#corners").onchange = (e) => setting("corners", Number(e.target.value)).catch((err) => Flash.toast(err.message));
+$("#black-bg").onchange = (e) => {
+  showScreen(undefined, e.target.checked);
+  setting("black_background", e.target.checked).catch((err) => Flash.toast(err.message));
+};
 $("#volume").oninput = (e) => { $("#volume-n").textContent = e.target.value; };
 $("#volume").onchange = (e) => setting("volume", Number(e.target.value)).catch((err) => Flash.toast(err.message));
 
@@ -1394,6 +1418,8 @@ async function setEyeColour(hex) {
     remotesKept = parsed(mine && mine.values && mine.values.ir_codes);
     showRemotes();
     showCards();
+    showScreen(mine && mine.values && Number.isFinite(mine.values.corners) ? mine.values.corners : 0,
+      !!(mine && mine.values && mine.values.black_background));
     const vol = mine && mine.values && typeof mine.values.volume === "number" ? mine.values.volume : 80;
     $("#volume").value = vol;
     $("#volume-n").textContent = vol;

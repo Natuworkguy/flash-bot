@@ -413,6 +413,7 @@ function deepSleep() {
 }
 function applySettings(values) {
   if (values.eyes) { FlashBotFace.setEyes(values.eyes); body.eye = SimBody.rgbOf(values.eyes, body.eye); }
+  FlashBotFace.setScreen(values.corners, values.black_background);
   if (values.lights !== undefined) body.lights.brightness(values.lights);
   body.off = String(values.lights_off || "").split(",").map((x) => x.trim()).filter(Boolean);
   try { body.cards = JSON.parse(values.cards || "{}") || {}; } catch { body.cards = {}; }

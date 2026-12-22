@@ -1,7 +1,7 @@
 {
   "name": "bot",
   "description": "Flash Bot: Flash in a little desk robot (M5Stack StackChan). It wakes to your wake word, looks at you, and looks up to show you what Flash is doing. Try it in the simulator before the robot arrives.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "icon": "icon.svg",
   "network": true,
   "ui": {
@@ -60,6 +60,22 @@
       ],
       "default": "Never",
       "help": "Asleep, its screen goes black (and wakes with it). A pat, its wake word, or Flash showing it something lights it again."
+    },
+    {
+      "id": "corners",
+      "label": "Rounded corners",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 60,
+      "help": "Makes its square screen look rounded: the pixels outside a rounded corner this many pixels across are drawn black. 0 keeps it square."
+    },
+    {
+      "id": "black_background",
+      "label": "Black background",
+      "type": "switch",
+      "default": false,
+      "help": "Its face, cards and other screens draw on black instead of dark grey."
     },
     {
       "id": "asleep",

@@ -1,8 +1,10 @@
 """Putting Flash Bot's firmware on the robot, from the Flash Bot page.
 
 With the robot plugged into this computer over USB-C, Install on the robot
-on the page asks this, which builds the firmware here and writes it onto the
-robot with PlatformIO, saying how it goes as it goes. Update over Wi-Fi does
+on the page asks this, which first brings the Flash Bot extension up to date
+from its repo (so the newest firmware is the one built), then builds the
+firmware here and writes it onto the robot with PlatformIO, saying how it
+goes as it goes. Update over Wi-Fi brings the extension up to date first too. Update over Wi-Fi does
 the same with no cable: the firmware is built here and Flash offers it to the
 robot, which downloads it from Flash itself, so this computer never has to
 reach the robot (a robot in deep sleep is woken for it first). A robot with
@@ -351,11 +353,15 @@ def install_wifi() -> None:
 which = ""
 
 
-def update_everything() -> None:
-    """Asked from the robot (its Update tile): the Flash Bot extension brought up to date from where it came
-    from, then the firmware in it built and sent over Wi-Fi. Updating the extension restarts this helper with
-    the new copy, so the rest is picked up again from PENDING as it starts."""
+def update_everything(how: str = "wifi") -> None:
+    """Every install and update, from the page (with a cable or over Wi-Fi) or from the robot (its Update tile):
+    the Flash Bot extension brought up to date from where it came from first, so the newest firmware in its
+    repo is the one built, then that firmware put on the robot HOW it was asked ("wifi" or "cable"). Updating
+    the extension restarts this helper with the new copy, so the rest is picked up again from PENDING as it
+    starts."""
 
+    job = install if how == "cable" else install_wifi
+    rest = "Installing the firmware it has" if how == "cable" else "Sending the firmware it has"
     tell("working", "Getting the newest Flash Bot")
     try:
         said = bot.api("extension-self-update", "bot", wait=300)  # fetching it can take a while
@@ -368,36 +374,38 @@ def update_everything() -> None:
         if "unknown command" in why or (not why and exc.code == 404):
             why = "this Flash can't update extensions yet: update Flash first"
         why = why or str(exc)
-        tell("working", f"Couldn't update Flash Bot ({why}). Sending the firmware it has")
+        tell("working", f"Couldn't update Flash Bot ({why}). {rest}")
         said = {}
     except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
         # Can't update the extension (no source): the firmware it has still goes on.
-        tell("working", f"Couldn't update Flash Bot ({exc}). Sending the firmware it has")
+        tell("working", f"Couldn't update Flash Bot ({exc}). {rest}")
         said = {}
     if said.get("status") == "current":
         tell("working", f"Flash Bot {said.get('version') or ''} is the newest there is: building its firmware".replace("  ", " "))
     if said.get("status") == "updated":
         PENDING.parent.mkdir(parents=True, exist_ok=True)
-        PENDING.write_text(json.dumps({"at": time.time(), "robot": which}), encoding="utf-8")
+        PENDING.write_text(json.dumps({"at": time.time(), "robot": which, "how": how}), encoding="utf-8")
         tell("working", f"Flash Bot is now {said.get('version') or 'up to date'}: building its firmware")
         return  # the new helper carries on
     if said.get("status") == "review":
-        tell("working", "Flash Bot's update asks for more and waits for you in Flash: sending the firmware it has")
-    install_wifi()
+        tell("working", f"Flash Bot's update asks for more and waits for you in Flash. {rest}")
+    job()
 
 
-def pending() -> bool:
-    """An update from the robot left to finish (written in the last 15 minutes): taken, so it runs once."""
+def pending() -> str:
+    """An update left to finish (written in the last 15 minutes), taken so it runs once: how it goes on
+    ("wifi" or "cable"), or "" for none."""
 
     global which
     try:
         kept = json.loads(PENDING.read_text(encoding="utf-8"))
         at = kept.get("at", 0)
         which = str(kept.get("robot") or "")
+        how = "cable" if kept.get("how") == "cable" else "wifi"
     except (OSError, ValueError, AttributeError):
-        return False
+        return ""
     PENDING.unlink(missing_ok=True)
-    return time.time() - at < 900
+    return how if time.time() - at < 900 else ""
 
 
 def install() -> None:
@@ -543,9 +551,11 @@ def main() -> None:
                 "X-Flash-Token": os.environ.get("FLASH_WEB_TOKEN", ""), "Accept": "text/event-stream"})
             with urllib.request.urlopen(request, timeout=90) as stream:  # nosec B310 -- Flash, on this computer
                 print(time.strftime("%H:%M:%S"), "Ready: waiting for Install on the robot.", flush=True)
-                if pending():
-                    print(time.strftime("%H:%M:%S"), "Finishing the update asked for from the robot.", flush=True)
-                    threading.Thread(target=install_wifi, daemon=True).start()
+                left = pending()
+                if left:
+                    print(time.strftime("%H:%M:%S"), "Finishing the update: Flash Bot is up to date, now its firmware.",
+                          flush=True)
+                    threading.Thread(target=install if left == "cable" else install_wifi, daemon=True).start()
                 for line in stream:
                     if not line.startswith(b"data:"):
                         continue
@@ -564,14 +574,14 @@ def main() -> None:
                         threading.Thread(target=wipe, daemon=True).start()
                     elif event.get("signal") == "firmware-install":
                         data = event.get("data") or {}
-                        wifi, fresh = data.get("how") == "wifi", bool(data.get("fresh"))
+                        # From the robot (its Update tile, "fresh") it is always over Wi-Fi.
+                        how = "wifi" if data.get("how") == "wifi" or data.get("fresh") else "cable"
                         # Which robot: the one that asked (its Update tile), or the one picked on the page.
                         global which
                         which = str(data.get("robot") or event.get("from") or "")
-                        print(time.strftime("%H:%M:%S"), "Heard: " + ("Update everything (from the robot)." if fresh
-                              else "Update over Wi-Fi." if wifi else "Install with a cable."), flush=True)
-                        job = update_everything if fresh else install_wifi if wifi else install
-                        threading.Thread(target=job, daemon=True).start()
+                        print(time.strftime("%H:%M:%S"), "Heard: " + ("Update over Wi-Fi." if how == "wifi"
+                              else "Install with a cable.") + " Getting the newest Flash Bot first.", flush=True)
+                        threading.Thread(target=update_everything, args=(how,), daemon=True).start()
         except (OSError, ValueError, urllib.error.URLError) as exc:
             print(time.strftime("%H:%M:%S"), f"Can't hear the Flash Bot page ({exc}); trying again.", flush=True)
             time.sleep(15 if isinstance(exc, urllib.error.HTTPError) else 5)

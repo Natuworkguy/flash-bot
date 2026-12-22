@@ -203,8 +203,25 @@ def test_the_update_tile_updates_the_extension_first(monkeypatch, tmp_path, stat
     installer.update_everything()
     assert bool(sent) == firmware_now
     # Updated: the restarted helper finishes it, once.
-    assert installer.pending() == (status == "updated")
+    assert installer.pending() == ("wifi" if status == "updated" else "")
     assert not installer.pending()
+
+
+@pytest.mark.parametrize("status, firmware_now", [("updated", False), ("current", True), ("review", True)])
+def test_a_cable_install_updates_the_extension_first_too(monkeypatch, tmp_path, status, firmware_now):
+    import installer
+
+    asked, cabled, sent = [], [], []
+    monkeypatch.setattr(installer, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(installer, "tell", lambda *a, **k: None)
+    monkeypatch.setattr(installer, "install", lambda: cabled.append(True))
+    monkeypatch.setattr(installer, "install_wifi", lambda: sent.append(True))
+    monkeypatch.setattr(installer.bot, "api", lambda *a, **k: asked.append(a) or {"status": status})
+    installer.update_everything("cable")
+    assert asked[0][:2] == ("extension-self-update", "bot")
+    assert bool(cabled) == firmware_now and not sent
+    # Updated: the restarted helper goes on with the cable, not Wi-Fi.
+    assert installer.pending() == ("cable" if status == "updated" else "")
 
 
 def test_the_firmware_still_goes_when_the_extension_cant_update(monkeypatch, tmp_path):

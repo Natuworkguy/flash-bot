@@ -2,9 +2,13 @@
 
 #include <ArduinoJson.h>
 
+#include "screen.h"
+
 namespace {
+// Its background: dark grey, or black with Black background on.
+inline uint16_t bg() { return Screen::bg(); }
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-const uint16_t BG = rgb(0x14, 0x14, 0x13), CARD = rgb(0x30, 0x30, 0x2e), TEXT = rgb(0xf5, 0xf4, 0xef),
+const uint16_t CARD = rgb(0x30, 0x30, 0x2e), TEXT = rgb(0xf5, 0xf4, 0xef),
                SUB = rgb(0xa9, 0xa6, 0x9d);
 constexpr float IDLE_CLOSE = 20;  // seconds untouched, and it closes itself
 constexpr int ROW_X = 10, ROW_W = 300, ROW_H = 36, ROW_GAP = 4, ROWS_Y = 46, MOST_PEOPLE = 3;
@@ -101,7 +105,7 @@ Choice update(M5Canvas& c, const m5::touch_detail_t& t, float now, uint16_t acce
     if (inside(t, ROW_X, MORE_Y - 4, ROW_W, 30)) more = !more;
   }
 
-  c.fillScreen(BG);
+  c.fillScreen(bg());
   c.setTextDatum(textdatum_t::middle_center);
   c.setFont(&fonts::FreeSansBold12pt7b);
   c.setTextColor(TEXT);
@@ -117,7 +121,7 @@ Choice update(M5Canvas& c, const m5::touch_detail_t& t, float now, uint16_t acce
       // Their initial in a circle, their name, and whether it's its owner.
       c.fillSmoothCircle(ROW_X + 20, mid, 11, accent);
       c.setTextDatum(textdatum_t::middle_center);
-      c.setTextColor(BG);
+      c.setTextColor(bg());
       c.drawString(names[i].substring(0, 1), ROW_X + 20, mid);
       bool isOwner = names[i] == owner;
       int room = isOwner ? 120 : 240;

@@ -3,12 +3,15 @@
 #include <Update.h>
 
 #include "link.h"
+#include "screen.h"
 
 namespace {
+// Its background: dark grey, or black with Black background on.
+inline uint16_t bg() { return Screen::bg(); }
 constexpr uint32_t KEY_FOR = 120000;   // ms a key is good for
 constexpr uint32_t STALL = 15000;      // ms with nothing coming, and it gives up
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-const uint16_t BG = rgb(0x14, 0x14, 0x13), CARD = rgb(0x30, 0x30, 0x2e), TEXT = rgb(0xf5, 0xf4, 0xef),
+const uint16_t CARD = rgb(0x30, 0x30, 0x2e), TEXT = rgb(0xf5, 0xf4, 0xef),
                SUB = rgb(0xa9, 0xa6, 0x9d), BAD = rgb(0xe5, 0x48, 0x4d);
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -263,7 +266,7 @@ void asked() {
 bool finished() { return done; }
 
 void draw(M5Canvas& c, uint16_t accent) {
-  c.fillScreen(BG);
+  c.fillScreen(bg());
   // Its eyes, small, over what is happening.
   c.fillSmoothRoundRect(138, 50, 12, 30, 6, accent);
   c.fillSmoothRoundRect(170, 50, 12, 30, 6, accent);

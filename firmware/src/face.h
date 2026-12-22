@@ -28,7 +28,7 @@ class Face {
   void setVoiceNote(const String& text) { voiceNote_ = text; }
   // Its screen, lent to its menu: drawn into, then shown with present().
   M5Canvas& canvas() { return sprite_; }
-  void present() { sprite_.pushSprite(0, 0); }
+  void present();
   uint16_t eyeColour() const { return iris_; }
 
  private:

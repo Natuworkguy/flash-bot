@@ -3,10 +3,13 @@
 #include <math.h>
 
 #include "config.h"
+#include "screen.h"
 
 namespace {
+// Its background: dark grey, or black with Black background on.
+inline uint16_t bg() { return Screen::bg(); }
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-const uint16_t BG = rgb(0x14, 0x14, 0x13), EYE = rgb(0xf5, 0xf4, 0xef);
+const uint16_t EYE = rgb(0xf5, 0xf4, 0xef);
 const uint16_t CARD = rgb(0x30, 0x30, 0x2e), CARD_SUB = rgb(0xc3, 0xc0, 0xb6), ACCENT = rgb(0xd9, 0x77, 0x57);
 const uint16_t DONE = rgb(0x62, 0xc0, 0x73), ASK = rgb(0xf2, 0xb6, 0x4c);
 
@@ -52,7 +55,7 @@ void Face::caption(const String& text) {
 
 void Face::showArt(int w, int h, const uint16_t* colours, const String& text) {
   if (w <= 0 || h <= 0) return;
-  art_.fillScreen(BG);
+  art_.fillScreen(bg());
   // As big as fits, whole screen pixels to each art pixel so its edges stay crisp; room for a caption.
   int room = text.length() ? FACE_H - 40 : FACE_H;
   int k = max(1, min(FACE_W / w, room / h));
@@ -64,7 +67,7 @@ void Face::showArt(int w, int h, const uint16_t* colours, const String& text) {
 }
 
 bool Face::showPicture(const uint8_t* jpeg, size_t n, const String& text) {
-  art_.fillScreen(BG);
+  art_.fillScreen(bg());
   // Fitted to the screen, centred: Flash sends it at most 320 x 240 already.
   bool ok = art_.drawJpg(jpeg, n, 0, 0, FACE_W, FACE_H, 0, 0, 0.0f, 0.0f, datum_t::middle_center);
   caption(text);
@@ -72,16 +75,18 @@ bool Face::showPicture(const uint8_t* jpeg, size_t n, const String& text) {
   return ok;
 }
 
+void Face::present() { Screen::present(sprite_); }
+
 void Face::draw(const Pose& p) {
   if (art_on_) {
     // Showing art: that, with the camera light and the timer over it as ever.
     art_.pushSprite(&sprite_, 0, 0);
     if (watched_) sprite_.fillSmoothCircle(18, 18, 5, rgb(0xe5, 0x48, 0x4d));
     if (countdown_.length()) timerPill();
-    sprite_.pushSprite(0, 0);
+    Screen::present(sprite_);
     return;
   }
-  sprite_.fillScreen(BG);
+  sprite_.fillScreen(bg());
   float lift = p.card ? -30 * easeOut(p.cardAge / .32f) : 0;
   float breathe = p.state == State::Sleep ? sinf(p.t * 1.1f) * 2.5f : sinf(p.t * 1.6f) * 1;
   int cy = 104 + lift + breathe;
@@ -104,7 +109,7 @@ void Face::draw(const Pose& p) {
   if (watched_) sprite_.fillSmoothCircle(18, 18, 5, rgb(0xe5, 0x48, 0x4d));
   if (countdown_.length() && !p.card) timerPill();
   if (voiceNote_.length() && !p.card) voicePill();
-  sprite_.pushSprite(0, 0);
+  Screen::present(sprite_);
 }
 
 // Two upright pills in its eye colour, solid, no pupils: the whole eye moves as it looks,
@@ -220,8 +225,8 @@ void Face::mouth(int x, int y, const Pose& p) {
 void Face::lid(int x, int y, int side, bool sad) {
   int in = x - side * 22, out = x + side * 22;
   int high = y - 40, inY = sad ? y - 24 : y + 2, outY = sad ? y + 2 : y - 24;
-  sprite_.fillTriangle(in, high, out, high, out, outY, BG);
-  sprite_.fillTriangle(in, high, out, outY, in, inY, BG);
+  sprite_.fillTriangle(in, high, out, high, out, outY, bg());
+  sprite_.fillTriangle(in, high, out, outY, in, inY, bg());
 }
 
 // A heart for an eye, SIZE times the usual.
@@ -471,7 +476,7 @@ void Face::setEyes(const String& hex) {
 
 void Face::message(const String& title, const String& text) {
   // Its two eyes, small and calm, over the title: it is still itself while it sets up or restarts.
-  sprite_.fillScreen(BG);
+  sprite_.fillScreen(bg());
   int lines = 0, at = 0;
   sprite_.setFont(&fonts::FreeSans9pt7b);
   while (at < (int)text.length() && lines < 4) fit(sprite_, text, FACE_W - 48, at), lines++;
@@ -488,5 +493,5 @@ void Face::message(const String& title, const String& text) {
   int y = top + 90;
   for (int i = 0; i < lines; i++, y += 21) sprite_.drawString(fit(sprite_, text, FACE_W - 48, at), FACE_W / 2, y);
   sprite_.setFont(nullptr);
-  sprite_.pushSprite(0, 0);
+  Screen::present(sprite_);
 }

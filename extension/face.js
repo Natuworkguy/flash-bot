@@ -19,10 +19,19 @@
     if (/^[0-9a-f]{6}$/i.test(v)) iris = "#" + v.toLowerCase();
   }
 
+  // How the screen looks as a whole, as the robot draws it (firmware/src/screen.cpp): its corners
+  // rounded off in black (RADIUS pixels, 0 square), and black in place of its dark grey background.
+  const look = { corners: 0, black: false };
+  function setScreen(corners, black) {
+    if (corners !== undefined) look.corners = Math.max(0, Math.min(60, Math.round(+corners || 0)));
+    if (black !== undefined) look.black = black === true || black === "true";
+  }
+  const bg = () => (look.black ? "#000000" : C.bg);
+
   function draw(ctx, pose) {
     const t = pose.t || 0;
     ctx.save();
-    ctx.fillStyle = C.bg;
+    ctx.fillStyle = bg();
     ctx.fillRect(0, 0, W, H);
     // With a card up, the face moves up to make room for it.
     const lift = pose.card ? -30 * ease((pose.cardAge ?? 1) / .32) : 0;
@@ -39,6 +48,13 @@
     if (pose.card) card(ctx, pose.card, t, pose);
     if (pose.busy && pose.state !== "thinking" && !pose.card) spinner(ctx, t, pose.voice ? 20 : 300);
     if (pose.voice) mic(ctx, t);
+    if (look.corners) {
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.roundRect(0, 0, W, H, look.corners);
+      ctx.fill("evenodd");
+    }
     ctx.restore();
   }
 
@@ -88,7 +104,7 @@
       // A lid across the top, sloping down to the outside (sad) or the inside (angry).
       pill(ctx, x + gx, y + gy + 4, 1, 0.9);
       const cx = x + gx, cy = y + gy + 4, inX = cx - side * 22, outX = cx + side * 22, sad = kind === "sad";
-      ctx.fillStyle = C.bg;
+      ctx.fillStyle = bg();
       ctx.beginPath();
       ctx.moveTo(inX, cy - 40); ctx.lineTo(outX, cy - 40);
       ctx.lineTo(outX, sad ? cy + 2 : cy - 24); ctx.lineTo(inX, sad ? cy - 24 : cy + 2);
@@ -378,7 +394,7 @@
     return inside(boxes.allow) ? "y" : inside(boxes.deny) ? "n" : "";
   }
 
-  const api = { draw, setEyes, answerAt, W, H, C, KINDS };
+  const api = { draw, setEyes, setScreen, answerAt, W, H, C, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FlashBotFace = api;
 })(typeof window !== "undefined" ? window : globalThis);

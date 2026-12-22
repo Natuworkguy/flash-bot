@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "config.h"
+#include "screen.h"
 #include "link.h"
 #include "look.h"
 
@@ -103,7 +104,7 @@ void scan() {
   title("Wi-Fi");
   Look::spinner(*canvas, Look::EDGE + 14, 70, millis() / 1000.0f, accent);
   words("Looking for Wi-Fi...", Look::EDGE + 38, 70, 240, SUB);
-  canvas->pushSprite(0, 0);
+  Screen::present(*canvas);
   nets.clear();
   int found = WiFi.scanNetworks();
   for (int i = 0; i < found; i++) {
@@ -442,7 +443,7 @@ void tick() {
     case Step::Code: drawCode(); break;
     case Step::Pairing: drawBusy("Pairing", "Pairing with Flash..."); break;
   }
-  canvas->pushSprite(0, 0);
+  Screen::present(*canvas);
 
   // The slow steps, once they're on the screen.
   if (step == Step::Joining) {

@@ -1,6 +1,8 @@
 #include "remote.h"
 
 #include <ArduinoJson.h>
+
+#include "screen.h"
 #include <IRac.h>
 #include <IRrecv.h>
 #include <IRsend.h>
@@ -10,7 +12,7 @@ namespace {
 constexpr uint16_t kIrSendPin = 5, kIrReceivePin = 10, kIrCapture = 1024;
 constexpr uint8_t kIrGapMs = 50;
 constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
-const uint16_t kIrBg = rgb(0x14, 0x14, 0x13), kIrCard = rgb(0x30, 0x30, 0x2e), kIrText = rgb(0xf5, 0xf4, 0xef),
+const uint16_t kIrCard = rgb(0x30, 0x30, 0x2e), kIrText = rgb(0xf5, 0xf4, 0xef),
                kIrSub = rgb(0xa9, 0xa6, 0x9d);
 
 IRrecv* receiver = nullptr;
@@ -126,7 +128,7 @@ bool send(const String& c) {
 bool showing() { return listening; }
 
 void draw(M5Canvas& c, uint16_t accent) {
-  c.fillScreen(kIrBg);
+  c.fillScreen(Screen::bg());
   // A remote, pointing at it.
   const int x = 160, y = 74;
   c.fillSmoothRoundRect(x - 16, y - 34, 32, 64, 9, kIrCard);
@@ -136,7 +138,7 @@ void draw(M5Canvas& c, uint16_t accent) {
   float t = millis() / 1000.0f;
   for (int i = 0; i < 3; i++) {
     float p = fmodf(t * 1.2f + i / 3.0f, 1);
-    c.fillArc(x, y - 44, 10 + p * 18, 8 + p * 18, 200, 340, p < .8f ? accent : kIrBg);
+    c.fillArc(x, y - 44, 10 + p * 18, 8 + p * 18, 200, 340, p < .8f ? accent : Screen::bg());
   }
   c.setTextDatum(textdatum_t::middle_center);
   c.setFont(&fonts::FreeSansBold12pt7b);

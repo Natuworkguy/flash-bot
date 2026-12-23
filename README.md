@@ -86,6 +86,37 @@ what they can open. Only its owner can change it (faces, cards and their scripts
 webcam), and only someone talking to it, or its owner, can see through its camera. To let people have it make
 faces, set timers or show pixel art, its owner picks who may use `bot` in Flash's Settings, People.
 
+## Teach it a new behavior, in C
+
+What the robot does by itself can be added to with a C file: how it answers a stroke, someone it knows coming into
+view, a time of day, its wake word. On the **Flash Bot** page, under **Behaviors**, press **New behavior**, write it,
+**Save** (it is compiled there and then, and mistakes show with their line), and **Put them on the robot**. Or write it
+in your own editor: every `.c` file in `~/.flash/bot-behaviors` is built in. You can also ask Flash to write one.
+
+```c
+// Greets Sam by name, and glows green at noon.
+#include "flashbot.h"
+
+void on_person(const char *name, int here) {
+  if (here && strcmp(name, "Sam") == 0) {
+    bot_face("love", 3);
+    bot_say("Hello Sam!");
+  }
+}
+
+void on_tick(float seconds) {
+  static int done = 0;
+  int hour, minute;
+  if (!bot_clock(&hour, &minute)) return;
+  if (hour == 12 && minute == 0 && !done) bot_lights(BOT_BREATHE, 0x40c060, 60);
+  done = hour == 12 && minute == 0;
+}
+```
+
+[flashbot.h](firmware/include/flashbot.h) has everything one can use. Each runs beside the rest of the robot, eight at
+once at most. One that doesn't compile is left out of the update; one that crashes the robot, or runs five seconds
+without `bot_wait()`, is turned off by itself and says so on the page, and the others carry on.
+
 ## Hardware notes
 
 Built for the StackChan kit (CoreS3, ESP32-S3, 16 MB flash, 8 MB PSRAM,
@@ -113,6 +144,9 @@ Bot page.
 ## Tests
 
 `npm test` runs the behaviour tests (Node 18 or later).
+
+`tests/python/test_behaviors.py` also runs the robot's own runner for behaviors in C on this computer (Linux, with
+gcc), against small stand-ins for the robot's system in `tests/firmware`.
 
 `python -m pytest tests/python` runs the face finder's tests: finding faces in light and dark, who it knows and
 how that's kept, learning a face, naming people only when sure, the owner known better over time, a long run in a

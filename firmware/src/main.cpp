@@ -14,6 +14,7 @@
 #endif
 
 #include "battery.h"
+#include "behaviors.h"
 #include "body.h"
 #include "cards.h"
 #include "config.h"
@@ -48,6 +49,12 @@ static bool screenOff = false;  // "Screen off" from its menu: dark until touche
 // From asking until Flash's turn is over: everything it says on the way is spoken, what it says
 // before using a tool as well as the answer after.
 static bool waitingReply = false, spokeThisTurn = false;
+// Something asked of Flash that nobody said aloud (a card's question, a behavior's): not told on as words heard.
+static bool nobodySaid = false;
+static void askFlash(const String& text) {
+  nobodySaid = true;
+  Voice::ask(text);
+}
 // When Flash last sent a song to play (it waits for Flash's reply to be said first, at most a while).
 static uint32_t musicAsked = 0;
 constexpr uint32_t MUSIC_WAITS_MS = 25000;
@@ -339,6 +346,13 @@ static volatile bool statusWanted = true;
 // Restarts in a row caused by the camera's own task: kept through a restart (not through power
 // off), so after three it starts without the camera instead of crashing round and round.
 RTC_NOINIT_ATTR static uint32_t camCrashes;
+// Crashes in a row, each within BEHAVIOR_SETTLES_MS of starting, with behaviors of its owner's running: after three
+// it starts without them (one can break the memory another part then trips over). Kept as camCrashes is.
+RTC_NOINIT_ATTR static uint32_t quickCrashes;
+RTC_NOINIT_ATTR static uint32_t quickMarker;
+constexpr uint32_t QUICK_MARKER = 0x42485651;
+constexpr uint32_t BEHAVIOR_SETTLES_MS = 120000;
+static char crashedIn[17] = "";  // the task it last crashed in
 // Starting up: which part it was starting, kept over a restart, so a part it got stuck on is left
 // off the next time and said on its face, instead of "Waking up..." for ever.
 RTC_NOINIT_ATTR static uint32_t bootMarker;
@@ -397,6 +411,7 @@ constexpr uint32_t CAMERA_GIVE_UP = 3;
 // A line said for voice mode on the computer, done: told to the page, from the task below.
 static char saidId[16] = "";
 static volatile bool saidReady = false;
+static volatile bool behaviorsAsked = true;  // the page is due to hear how its behaviors (in C) are
 static volatile bool enrolStop = false;  // tapped while learning a face: the computer is told to stop
 static const char* STATE_NAMES[] = {"sleep", "waking", "idle", "listening", "thinking", "speaking", "alert", "happy"};
 
@@ -522,6 +537,7 @@ static void settingsTask(void*) {
         portEXIT_CRITICAL(&settingsLock);
         setRecords("cards", values["cards"] | "{}");
         setRecords("ir", values["ir_codes"] | "{}");
+        Behaviors::switchedOff(values["behaviors_off"] | "");
       }
     }
     if (enrolStop) {
@@ -570,6 +586,12 @@ static void settingsTask(void*) {
           Link::setText(o.setting.c_str(), o.value);
         }
       }
+    }
+    if (behaviorsAsked && Behaviors::count()) {
+      behaviorsAsked = false;
+      JsonDocument data;
+      Behaviors::describe(data["list"].to<JsonArray>());
+      Link::signal("behavior-state", data);
     }
     if (statusWanted && statusState[0]) {
       statusWanted = false;
@@ -670,12 +692,13 @@ static String speakable(String text) {
 
 // People it knows, from the computer's face finder: a hello when one comes into view after
 // a while away (awake, and not in the middle of a conversation), its owner with a happy face.
+struct Seen {
+  String name;
+  uint32_t at = 0;
+  bool here = false;  // in view, as its behaviors were told
+};
+static Seen seen[6];
 static void greet(const String& name, bool owner) {
-  struct Seen {
-    String name;
-    uint32_t at;
-  };
-  static Seen seen[6];
   float t = millis() / 1000.0f;
   Seen* slot = nullptr;
   for (auto& s : seen)
@@ -686,9 +709,15 @@ static void greet(const String& name, bool owner) {
     slot = &seen[0];
     for (auto& s : seen)
       if (s.at < slot->at) slot = &s;
+    if (slot->here) Behaviors::person(slot->name.c_str(), false);
+    slot->here = false;
     slot->name = name;
   }
   slot->at = now;
+  if (!slot->here) {
+    slot->here = true;
+    Behaviors::person(name.c_str(), true);
+  }
   portENTER_CRITICAL(&statusLock);
   if (now - whoSeenAt > 4000) whoSeen[0] = 0;
   if (!strstr(whoSeen, name.c_str()) && strlen(whoSeen) + name.length() + 3 < sizeof whoSeen) {
@@ -709,7 +738,7 @@ static void greet(const String& name, bool owner) {
       int day = dt.date.year * 400 + dt.date.month * 32 + dt.date.date;
       if (owner && dt.date.year >= 2024 && dt.time.hours >= 5 && dt.time.hours < 11 && day != briefedOn) {
         briefedOn = day;
-        Voice::ask("(Flash Bot just saw me for the first time this morning.) Good morning! Brief me out loud in a "
+        askFlash("(Flash Bot just saw me for the first time this morning.) Good morning! Brief me out loud in a "
                    "few short sentences: what's on today, and anything waiting for me.");
       } else {
         Voice::say("Hi " + name + "!");
@@ -824,10 +853,11 @@ static void tapCard(const String& uid, const String& kind, float t) {
   String name = card["name"] | "Card", what = card["do"] | "", value = card["value"] | "";
   tap["name"] = name;
   signalLater("nfc-tap", tap);
+  Behaviors::card(name);
   if (what == "ask" && value.length()) {
     mood.status({"status", name, value}, t);
     mood.wake(t);
-    Voice::ask(value);
+    askFlash(value);
     waitingReply = true;
   } else if (what == "timer" && value.toFloat() > 0) {
     addTimer(value.toFloat() * 60, name, false);
@@ -852,6 +882,8 @@ static void tapCard(const String& uid, const String& kind, float t) {
     mood.goHome(t);
   } else if (what == "emote" && value.length()) {
     mood.emote(value, t);
+  } else if (what == "behavior" && value.length()) {
+    if (!Behaviors::run(value.c_str(), name)) mood.status({"warn", name, "The behavior \"" + value + "\" isn't on me, or is off."}, t);
   } else if (what == "script" && value.length()) {
     // run on the computer by Flash Bot's helper there, from ~/.flash/bot-scripts; it says how it went
     mood.status({"status", name, "Running " + value + "..."}, t);
@@ -885,6 +917,13 @@ static void bodyTick(float t) {
   if (mood.asking().length() && (felt == Body::Touch::StrokeForward || felt == Body::Touch::StrokeBack)) {
     answer(felt == Body::Touch::StrokeForward ? 'y' : 'n', t);
     felt = Body::Touch::None;
+  }
+  switch (felt) {
+    case Body::Touch::Tap: Behaviors::touched(BOT_TAP); break;
+    case Body::Touch::StrokeForward: Behaviors::touched(BOT_STROKE_FORWARD); break;
+    case Body::Touch::StrokeBack: Behaviors::touched(BOT_STROKE_BACK); break;
+    case Body::Touch::Hold: Behaviors::touched(BOT_HOLD); break;
+    case Body::Touch::None: break;
   }
   switch (felt) {
     case Body::Touch::StrokeForward:  // stroked the right way: it loves it
@@ -1130,6 +1169,8 @@ static void onEvent(const Event& e) {
   if (elsewhere && (type == "ping" || ((type == "busy" || type == "ask" || type == "notify") && chat.length()) ||
                     (type == "notify" && e.title == "Sparks")))
     return;
+  if (type == "notify" || type == "ask" || type == "ping")
+    Behaviors::news(e.title.length() ? e.title : String(type == "ask" ? "Flash asks" : "Flash"), e.text);
   if (type == "busy") {
     mood.flashBusy(chat, Link::titleOf(chat), e.busy, mine, t);
     if (mine && !e.busy && waitingReply) {
@@ -1179,6 +1220,7 @@ static void onEvent(const Event& e) {
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "lights")) Body::brightness(e.text.toInt());
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "lights_off")) setLightsOff(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "deep_sleep")) setDeepSleep(e.text);
+  else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "behaviors_off")) Behaviors::switchedOff(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "prefs")) {
     setLimits(e.text);
     settingsAgain = true;  // its own settings may have changed
@@ -1234,6 +1276,16 @@ static void onEvent(const Event& e) {
     }
     if (!strcmp(e.id, "face-people")) {
       FacePick::people(e.text.c_str());  // who it knows, for Face ID from its menu
+      return;
+    }
+    if (!strncmp(e.id, "behavior", 8)) {
+      // Its behaviors in C: run one, turn on again one that was stopped, or say how they all are.
+      JsonDocument data;
+      deserializeJson(data, e.text);
+      if (!strcmp(e.id, "behavior-run")) Behaviors::run(data["id"] | "", data["words"] | "");
+      else if (!strcmp(e.id, "behavior-retry")) Behaviors::forgive(data["id"] | "");
+      else if (strcmp(e.id, "behavior-how")) return;
+      behaviorsAsked = true;
       return;
     }
     if (!strcmp(e.id, "screen-black")) {
@@ -1549,11 +1601,23 @@ void setup() {
       snprintf(where, sizeof where, "Something in me crashed, in \"%s\" at 0x%08lx.", crash.exc_task,
                (unsigned long)crash.exc_pc);
       strlcpy(restartWhy, where, sizeof restartWhy);
+      strlcpy(crashedIn, crash.exc_task, sizeof crashedIn);
       Serial.println(where);
       esp_core_dump_image_erase();
     }
 #endif
   }
+  // Its owner's behaviors, written in C: one it crashed in is off from now on. Before the camera starts: that is
+  // kept in the chip's flash.
+  if (quickMarker != QUICK_MARKER) quickMarker = QUICK_MARKER, quickCrashes = 0;
+  {
+    const auto r = esp_reset_reason();
+    if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT) quickCrashes++;
+    else quickCrashes = 0;
+  }
+  Behaviors::begin(crashedIn, quickCrashes >= 3);
+  if (!strncmp(crashedIn, "b:", 2))
+    snprintf(restartWhy, sizeof restartWhy, "The behavior \"%s\" crashed me, so it is off now.", crashedIn + 2);
   booting(BOOT_HEAD);
   head.begin();
   // Its body's other parts: the touch panel on its head, its lights, its NFC reader, its IR.
@@ -1737,6 +1801,111 @@ static void powerTick(float t) {
   }
 }
 
+// --- Behaviors written in C (behaviors.h) ---------------------------------------------------------
+
+// "r=ff0000 y=ffcc00" and rows with line ends, as the pixel art Flash sends.
+static void behaviorPicture(const Behaviors::Ask& a) {
+  JsonDocument art;
+  JsonArray rows = art["rows"].to<JsonArray>();
+  JsonObject palette = art["palette"].to<JsonObject>();
+  for (int from = 0; from <= (int)a.a.length();) {
+    int end = a.a.indexOf('\n', from);
+    if (end < 0) end = a.a.length();
+    rows.add(a.a.substring(from, end));
+    from = end + 1;
+  }
+  for (int at = a.b.indexOf('='); at > 0; at = a.b.indexOf('=', at + 1))
+    palette[a.b.substring(at - 1, at)] = a.b.substring(at + 1, at + 7);
+  showPixels(rows, palette, "", a.x);
+}
+
+static void behaviorDoes(const Behaviors::Ask& a, float t) {
+  using Behaviors::Ask;
+  if (mood.held()) return;
+  switch (a.what) {
+    case Ask::Face: mood.emote(a.a, t, constrain(a.x, 0.0f, 30.0f)); break;
+    case Ask::Look:
+      mood.steer(constrain(a.x, -YAW_LIMIT, YAW_LIMIT), constrain(a.y, -PITCH_DOWN, head.upLimit()), t);
+      break;
+    case Ask::Home: mood.goHome(t); break;
+    case Ask::Lights: {
+      static const Body::Glow glows[] = {Body::Glow::Off, Body::Glow::Solid, Body::Glow::Breathe, Body::Glow::Spin,
+                                         Body::Glow::Flash, Body::Glow::Rainbow, Body::Glow::Sweep};
+      int which = constrain((int)a.y, 0, 6);
+      Body::show(glows[which], a.n & 0xffffff, fmaxf(0, a.x));
+      break;
+    }
+    case Ask::Say:
+      if (!Voice::speaking()) Voice::say(a.a);
+      break;
+    case Ask::Beep: Voice::beep(); break;
+    case Ask::Tune: Voice::tune(constrain((int)a.x, 0, 4)); break;
+    case Ask::Show: {
+      // One a second at most: they wait in a line, and a flood of them would hide Flash's own.
+      static float shown = -10;
+      if (t - shown < 1) break;
+      shown = t;
+      mood.status({"notify", a.a, a.b}, t);
+      break;
+    }
+    case Ask::Picture: behaviorPicture(a); break;
+    case Ask::Flash:
+      if (waitingReply || mood.state() == State::Listening) break;  // in the middle of talking with someone
+      mood.wake(t);
+      askFlash(a.a);
+      waitingReply = true;
+      break;
+    case Ask::Press: pressRemote(a.a, t); break;
+    case Ask::Wake: mood.touch(t); break;
+    case Ask::Sleep: mood.nap(t); break;
+  }
+}
+
+// Each pass of the loop: what they asked for, done; about 20 times a second, what they can know.
+static void behaviorsTick(float t) {
+  if (quickCrashes && quickCrashes < 3 && millis() > BEHAVIOR_SETTLES_MS) quickCrashes = 0;
+  if (!Behaviors::count()) return;
+  Behaviors::Ask ask;
+  for (int i = 0; i < 4 && Behaviors::next(ask); i++) behaviorDoes(ask, t);
+  Behaviors::tick();
+  static uint32_t at = 0, told = 0;
+  if (millis() - told > 1000 && Behaviors::changed()) told = millis(), behaviorsAsked = true;
+  if (millis() - at < 50) return;
+  at = millis();
+  for (auto& s : seen)
+    if (s.here && millis() - s.at > 4000) s.here = false, Behaviors::person(s.name.c_str(), false);
+  Behaviors::Senses s;
+  s.state = (bot_state)mood.state();
+  s.talking = Voice::speaking() || waitingReply || mood.state() == State::Listening;
+  s.touched = Body::touching();
+  s.held = mood.held();
+  float x, y;
+  uint32_t age, frame;
+  if (seeing && Camera::face(x, y, age, frame) && age < LOST_AFTER) {
+    s.sees = true;
+    s.right = head.yaw() + x * VIEW_HALF_W;
+    s.up = head.pitch() - y * VIEW_HALF_H;
+  }
+  M5.Imu.getAccel(&s.x, &s.y, &s.z);
+  s.light = seeing ? Camera::light() : 0;
+  s.battery = Battery::level();
+  s.charging = Battery::charging();
+  static int hour = -1, minute = 0;
+  static uint32_t clockAt = 0;
+  if (!clockAt || millis() - clockAt > 5000) {
+    clockAt = millis() | 1;
+    auto dt = M5.Rtc.getDateTime();
+    hour = dt.date.year >= 2024 ? dt.time.hours : -1;
+    minute = dt.time.minutes;
+  }
+  s.hour = hour;
+  s.minute = minute;
+  portENTER_CRITICAL(&statusLock);
+  if (millis() - whoSeenAt < 4000) strlcpy(s.who, whoSeen, sizeof s.who);
+  portEXIT_CRITICAL(&statusLock);
+  Behaviors::senses(s);
+}
+
 void loop() {
   LOOP_AT("reading my screen and buttons");
   M5.update();
@@ -1778,7 +1947,7 @@ void loop() {
   static m5::touch_detail_t latched;
   static bool touchLatched = false, shakeLatched = false;
   if (touch.wasPressed() || touch.wasClicked() || touch.wasHold()) latched = touch, touchLatched = true;
-  if (shook()) shakeLatched = true;
+  if (shook()) shakeLatched = true, Behaviors::touched(BOT_SHAKEN);
   // Talking, or showing it something: its face has the screen, not the player.
   bool faceFirst = mood.state() == State::Listening || mood.state() == State::Speaking || Voice::speaking() ||
                    mood.asking().length() || face.showingArt() || Remote::showing() || Enrol::active() ||
@@ -1828,14 +1997,18 @@ void loop() {
     // (Playing music it can't hear its wake word, so a tap always does: the music holds meanwhile.)
     // Woken with a tap instead of its wake word: it wakes, turns to where you usually are, and
     // listens, as it does for its name.
+    Behaviors::touched(BOT_SCREEN_TAP);
     mood.wake(t);
     Voice::listen(true);
   } else if (touch.wasPressed() && !wakeByTap) {
+    Behaviors::touched(BOT_SCREEN_TAP);
     if (mood.state() == State::Idle || mood.state() == State::Sleep || mood.state() == State::Happy) mood.touch(t);
   }
 
   LOOP_AT("my body's lights and touch panel");
   bodyTick(t);
+  LOOP_AT("my behaviors");
+  behaviorsTick(t);
   LOOP_AT("my sounds");
   cueTick(t);
   LOOP_AT("my voice");
@@ -1870,6 +2043,8 @@ void loop() {
     bool changed = strcmp(statusState, name) != 0;
     strlcpy(statusState, name, sizeof statusState);
     portEXIT_CRITICAL(&statusLock);
+    static State was = State::Idle;
+    if (mood.state() != was) Behaviors::state((bot_state)mood.state(), (bot_state)was), was = mood.state();
     if (changed && (mood.state() == State::Sleep || mood.state() == State::Idle)) statusWanted = true;
   }
 
@@ -1931,12 +2106,15 @@ void loop() {
       listenAt = 0;
       break;
     case Voice::Heard::Asked:
+      if (!nobodySaid) Behaviors::heard(said);
+      nobodySaid = false;
       mood.heard(t);
       waitingReply = true;
       spokeThisTurn = false;
       break;
     case Voice::Heard::GaveUp:
     case Voice::Heard::Failed:
+      nobodySaid = false;
       mood.gaveUp(t);
       if (said.length()) mood.status({"notify", "Hmm", said}, t);
       break;
@@ -2151,7 +2329,7 @@ void loop() {
         // Someone new: Flash asks their name aloud, it listens for the answer, and Flash starts the scan.
         String asked = String("Learn my face on Flash Bot") + (choice.more ? " with more angles" : "") +
                        ". Ask me my name first (just that, briefly), then remember my face with it.";
-        Voice::ask(asked);
+        askFlash(asked);
         listenOnce = true;
       }
     } else {

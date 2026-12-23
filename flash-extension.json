@@ -1,7 +1,7 @@
 {
   "name": "bot",
   "description": "Flash Bot: Flash in a little desk robot (M5Stack StackChan). It wakes to your wake word, looks at you, and looks up to show you what Flash is doing. Try it in the simulator before the robot arrives.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "icon": "icon.svg",
   "network": true,
   "ui": {
@@ -186,6 +186,14 @@
       "help": "Voice mode in a chat hands the conversation to the robot: it hears you with its own microphone, sends what you say to that chat, and says the replies."
     },
     {
+      "id": "behaviors_off",
+      "label": "Behaviors turned off",
+      "type": "text",
+      "hidden": true,
+      "default": "",
+      "help": "Which of its behaviors written in C are off, comma separated. Set on the Flash Bot page."
+    },
+    {
       "id": "head_yaw",
       "label": "Head: straight ahead",
       "type": "number",
@@ -315,10 +323,13 @@
               "make_emote",
               "forget_emote",
               "emotes",
+              "behaviors",
+              "write_behavior",
+              "run_behavior",
               "announce",
               "webcam"
             ],
-            "description": "look: point its head (x, y) and, unless see is false, see what is there. see: a picture from its camera now. emote: a face or gesture. show: art on its face in place of its own (pixels with a palette, or image). clear_face: its own face back. timer: count down minutes and/or seconds. alarm: ring at a time of day. focus: a focus session of minutes (default 25; break: minutes of break after it, default 5; minutes 0 ends one): its lights run down as a bar and it holds back news (not your questions) until it ends, then a break; use when the user wants to concentrate. cancel_timers: every timer and alarm off. home: done with it: art off its face, its head back where the user usually is. night_camera: its camera turned up for the dark (mode on), back to normal (off), or by itself (auto). remember_face: learn the face of name (only they in front of it: they look at it, then turn their head slowly in a circle following the arrow on its screen, under a minute). Never its owner: the owner's face is set, added to and forgotten only by the user on the Flash Bot page, and remember_face, forget_face and set_owner refuse it. forget_face: delete name's face (not the owner's). who: who it knows, and who it is looking at right now: each face in view, recognized by name (its owner marked) or as someone it doesn't know, where (its left, straight ahead, its right) and how near. see and look add the same to their picture, so use them to know who you are talking to. lights: its 12 lights, colour (#rrggbb, or rainbow) and mode (solid, breathe, spin, flash, rainbow, off), for seconds (0: until changed; off gives them back to its mood). remote: press a remote control button it learned (name), e.g. to turn the TV off; with no name, the buttons it knows. cards: the NFC cards it knows and what each does. deep_sleep: screen, lights, servos and chip off until its screen is touched or wake_up (it can't hear its wake word then; only when asked). wake_up: wake it from deep sleep (it checks in every few minutes while asleep, so it can take that long). update_firmware: build its firmware on this computer and have the robot download it from Flash over Wi-Fi, woken first if asleep (a few minutes; it shows how far on its screen and the Flash Bot page, then restarts). card_script: give an NFC card (card: its name) a script of your own to run on this computer when it's held to the robot: script is the file name in ~/.flash/bot-scripts (e.g. lights-off.py; .py, .sh, .js, .ps1, or anything executable), code its contents (written there; leave it out to use one already there). It runs with FLASH_CARD_NAME, FLASH_CARD_UID and FLASH_ROBOT set, for up to two minutes, and its last printed line shows on the robot's screen. make_emote: design an emote of its own and save it (emote: its name; caption: what it's for; steps: up to 12 steps, 30 s in all, each {seconds, eyes, mouth, yaw, pitch, gaze_x, gaze_y, wobble, bob, hz, lights, light_mode, light_speed, beep}: eyes one of open, wide, sleepy, closed, blink, happy, sad, angry, heart, wink, squint, dizzy; mouth one of smile, talk, listen, o, yawn, grin, hmm, sleep, frown; yaw and pitch move the head that many degrees from where it is (yaw -60..60, pitch -20..30), easing there; wobble shakes it side to side by degrees and bob nods it, hz times a second; lights #rrggbb, rainbow or off with light_mode solid, breathe, spin, flash or rainbow; beep true for a beep as the step starts). Then emote with its name plays it. emotes: the faces it has and the ones made. forget_emote: delete one made. announce: say text aloud on every robot in the house at once, after a chime (the user's intercom: \"tell everyone dinner's ready\"); with robot, on that one only. webcam: its camera as this computer's webcam, for video calls and OBS (on false turns it off)."
+            "description": "look: point its head (x, y) and, unless see is false, see what is there. see: a picture from its camera now. emote: a face or gesture. show: art on its face in place of its own (pixels with a palette, or image). clear_face: its own face back. timer: count down minutes and/or seconds. alarm: ring at a time of day. focus: a focus session of minutes (default 25; break: minutes of break after it, default 5; minutes 0 ends one): its lights run down as a bar and it holds back news (not your questions) until it ends, then a break; use when the user wants to concentrate. cancel_timers: every timer and alarm off. home: done with it: art off its face, its head back where the user usually is. night_camera: its camera turned up for the dark (mode on), back to normal (off), or by itself (auto). remember_face: learn the face of name (only they in front of it: they look at it, then turn their head slowly in a circle following the arrow on its screen, under a minute). Never its owner: the owner's face is set, added to and forgotten only by the user on the Flash Bot page, and remember_face, forget_face and set_owner refuse it. forget_face: delete name's face (not the owner's). who: who it knows, and who it is looking at right now: each face in view, recognized by name (its owner marked) or as someone it doesn't know, where (its left, straight ahead, its right) and how near. see and look add the same to their picture, so use them to know who you are talking to. lights: its 12 lights, colour (#rrggbb, or rainbow) and mode (solid, breathe, spin, flash, rainbow, off), for seconds (0: until changed; off gives them back to its mood). remote: press a remote control button it learned (name), e.g. to turn the TV off; with no name, the buttons it knows. cards: the NFC cards it knows and what each does. deep_sleep: screen, lights, servos and chip off until its screen is touched or wake_up (it can't hear its wake word then; only when asked). wake_up: wake it from deep sleep (it checks in every few minutes while asleep, so it can take that long). update_firmware: build its firmware on this computer and have the robot download it from Flash over Wi-Fi, woken first if asleep (a few minutes; it shows how far on its screen and the Flash Bot page, then restarts). card_script: give an NFC card (card: its name) a script of your own to run on this computer when it's held to the robot: script is the file name in ~/.flash/bot-scripts (e.g. lights-off.py; .py, .sh, .js, .ps1, or anything executable), code its contents (written there; leave it out to use one already there). It runs with FLASH_CARD_NAME, FLASH_CARD_UID and FLASH_ROBOT set, for up to two minutes, and its last printed line shows on the robot's screen. make_emote: design an emote of its own and save it (emote: its name; caption: what it's for; steps: up to 12 steps, 30 s in all, each {seconds, eyes, mouth, yaw, pitch, gaze_x, gaze_y, wobble, bob, hz, lights, light_mode, light_speed, beep}: eyes one of open, wide, sleepy, closed, blink, happy, sad, angry, heart, wink, squint, dizzy; mouth one of smile, talk, listen, o, yawn, grin, hmm, sleep, frown; yaw and pitch move the head that many degrees from where it is (yaw -60..60, pitch -20..30), easing there; wobble shakes it side to side by degrees and bob nods it, hz times a second; lights #rrggbb, rainbow or off with light_mode solid, breathe, spin, flash or rainbow; beep true for a beep as the step starts). Then emote with its name plays it. emotes: the faces it has and the ones made. forget_emote: delete one made. announce: say text aloud on every robot in the house at once, after a chime (the user's intercom: \"tell everyone dinner's ready\"); with robot, on that one only. webcam: its camera as this computer's webcam, for video calls and OBS (on false turns it off). behaviors: the behaviors written in C that the user has, and flashbot.h, everything one can use; read it before writing one. write_behavior: a new behavior for the robot itself, in C, or an existing one changed (behavior: its name; code: the whole file, its first comment saying what it does): it reacts by itself from then on, with no model in the loop (a stroke, someone it knows coming into view, a time of day...). It is compiled and checked as it is saved, and goes on the robot with update_firmware. Use it when the user asks for something the robot should do on its own. run_behavior: run one on the robot now (behavior; text: words for it)."
           },
           "x": {
             "type": "number",
@@ -418,7 +429,11 @@
           },
           "code": {
             "type": "string",
-            "description": "card_script: the script itself, written to ~/.flash/bot-scripts/<script>."
+            "description": "card_script: the script itself, written to ~/.flash/bot-scripts/<script>. write_behavior: the whole C file."
+          },
+          "behavior": {
+            "type": "string",
+            "description": "write_behavior, run_behavior: its name (letters, digits, - and _)."
           },
           "steps": {
             "type": "array",
@@ -433,7 +448,7 @@
           },
           "text": {
             "type": "string",
-            "description": "announce: what to say aloud."
+            "description": "announce: what to say aloud. run_behavior: words handed to it (optional)."
           },
           "on": {
             "type": "boolean",
@@ -472,6 +487,13 @@
       "run": [
         "python",
         "./tools/scripts.py"
+      ]
+    },
+    {
+      "name": "behaviors",
+      "run": [
+        "python",
+        "./tools/behaviors.py"
       ]
     }
   ],

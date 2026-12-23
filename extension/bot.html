@@ -147,6 +147,25 @@
   @keyframes fw-slide { from { margin-left: -30%; } to { margin-left: 100%; } }
   .fw-log { font: 11px/1.5 var(--mono); color: var(--text-3); background: var(--hover); border-radius: 8px; padding: 8px 10px;
     margin: 10px 0 0; max-height: 140px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  /* Behaviors in C: one a row, and the editor under them. */
+  .bhv { padding: 12px 0; }
+  .bhv + .bhv { border-top: 1px solid var(--border); }
+  .bhv-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .bhv-top .who { flex: 1 1 160px; min-width: 0; font-size: 14px; }
+  .bhv-top .acts { display: flex; gap: 8px; }
+  .bhv .meta { font-size: 12px; color: var(--text-3); margin-top: 6px; overflow-wrap: anywhere; }
+  .bhv .meta.bad { color: #e0896b; }
+  .bhv-edit { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .bhv-edit[hidden] { display: none; }
+  .bhv-edit .field { display: block; font-size: 12px; color: var(--text-3); margin: 0 0 6px; }
+  .bhv-edit #bhv-name { width: 100%; max-width: 260px; margin-bottom: 14px; }
+  .bhv-edit textarea { width: 100%; height: 340px; resize: vertical; font: 12.5px/1.55 var(--mono); tab-size: 2; white-space: pre; overflow: auto; }
+  .bhv-help { margin-top: 16px; font-size: 13px; color: var(--text-2); }
+  .bhv-help summary { cursor: pointer; }
+  .bhv-help dl { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px 16px; margin: 12px 0 0; }
+  .bhv-help dt { font: 12px/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  .bhv-help dd { margin: 0; font-size: 12.5px; }
+  @media (max-width: 520px) { .bhv-help dl { grid-template-columns: 1fr; gap: 4px; } .bhv-help dd { margin-bottom: 8px; } }
   .person { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
   .person + .person { border-top: 1px solid var(--border); }
   .person .who { flex: 1; min-width: 0; }
@@ -451,6 +470,34 @@
   <h2>Your robots</h2>
   <div class="card"><div id="robots"></div></div>
 
+  <h2>Behaviors</h2>
+  <div class="card" id="bhv-card">
+    <p class="note" style="text-align:left;margin:0 0 10px">Write what it does by itself, in C.</p>
+    <div id="bhv-list"></div>
+    <div class="row" style="justify-content:flex-start;margin-top:14px">
+      <button type="button" id="bhv-new">New behavior</button>
+      <button type="button" class="primary" id="bhv-install" hidden>Put them on the robot</button>
+    </div>
+    <div class="bhv-edit" id="bhv-edit" hidden>
+      <label class="field" for="bhv-name">Name</label>
+      <input type="text" id="bhv-name" maxlength="24" autocomplete="off" spellcheck="false" placeholder="wave">
+      <label class="field" for="bhv-code">Its code</label>
+      <textarea id="bhv-code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <div class="row" style="justify-content:flex-start">
+        <button type="button" class="primary" id="bhv-save">Save</button>
+        <button type="button" id="bhv-close">Close</button>
+        <button type="button" id="bhv-remove">Remove</button>
+      </div>
+      <p class="note" id="bhv-said" style="text-align:left" role="status"></p>
+      <pre class="fw-log" id="bhv-errors" hidden></pre>
+    </div>
+    <details class="bhv-help">
+      <summary>What a behavior can use</summary>
+      <dl id="bhv-api"></dl>
+      <p class="note" style="text-align:left;margin:14px 0 0" id="bhv-where"></p>
+    </details>
+  </div>
+
   <h2>Its firmware</h2>
   <div class="card">
     <div class="row" style="justify-content:flex-start;margin-top:0;align-items:center">
@@ -515,7 +562,7 @@ const ctx = $("#face").getContext("2d");
 
 // Settings a robot can keep of its own (its eyes, voice, sleep, lights, head): the rest are shared.
 const OWN_ABLE = ["eyes", "corners", "black_background", "sleep", "screen_off", "wake_by", "asleep", "volume", "lights", "lights_off", "deep_sleep",
-  "night_camera", "greet_aloud", "ring_sound", "follow", "home_learn", "rest_motors", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
+  "night_camera", "greet_aloud", "ring_sound", "follow", "home_learn", "rest_motors", "behaviors_off", "home_yaw", "home_pitch", "head_yaw", "head_level", "head_up"];
 let robotsKnown = [];  // the paired robots, as Flash lists them
 let chosenRobot = "";  // the one this page is about (its id)
 let prefs = {};        // the "prefs" setting: {hide_face_menu, only_when_asked, robots: {id: {setting: value}}}
@@ -642,6 +689,8 @@ Flash.on("*", (e) => {
   }
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "ir-learned") irHeard(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "emotes") { madeEmotes = (e.data || {}).emotes || []; showMadeEmotes(); showCards(); }
+  if (e.type === "extension-signal" && e.name === "bot" && /^behavior/.test(e.signal || "")) behaviorHeard(e.signal, e.data || {}, said);
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "behaviors_off" && !("behaviors_off" in (ownOf(chosenRobot) || {}))) { behaviorsOff = String(e.value || "").split(",").filter(Boolean); showBehaviors(); }
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "nfc-tap") {
     const d = e.data || {};
     if (d.uid && cardsKept[d.uid] && d.kind) cardsKept[d.uid].kind = d.kind;
@@ -1070,7 +1119,7 @@ $("#lights").onchange = (e) => setting("lights", Number(e.target.value)).catch((
 const CARD_DOES = [
   ["", "Nothing yet"], ["ask", "Ask Flash"], ["timer", "Start a timer"], ["remote", "Press a remote button"],
   ["lights", "Set its lights"], ["sleep", "Go to sleep"], ["deep_sleep", "Deep sleep"], ["wake", "Wake and listen"], ["home", "Look home"], ["emote", "Make a face"],
-  ["script", "Run a script"], ["key", "Key: allow Flash's questions"],
+  ["script", "Run a script"], ["behavior", "Run a behavior"], ["key", "Key: allow Flash's questions"],
 ];
 const EMOTES = ["happy", "love", "excited", "surprised", "wink", "sleepy", "confused", "sad", "dizzy"];
 // Emotes Flash made (make_emote), kept on this computer: the helper there says which, and plays them.
@@ -1090,10 +1139,11 @@ function showMadeEmotes() {
 Flash.request("extension-signal", "bot", { signal: "emotes?", data: {} }).catch(() => {});
 function cardValue(uid, card) {
   const set = (v) => { cardsKept[uid] = { ...cardsKept[uid], value: v }; saveRecords("cards", cardsKept); };
-  if (card.do === "remote" || card.do === "emote") {
+  if (["remote", "emote", "behavior"].includes(card.do)) {
     const pick = Object.assign(document.createElement("select"), { className: "val" });
-    const options = card.do === "remote" ? Object.keys(remotesKept) : [...EMOTES, ...madeEmotes.map((e) => e.name)];
-    if (!options.length) pick.appendChild(Object.assign(document.createElement("option"), { value: "", textContent: "Teach it a button first" }));
+    const options = card.do === "remote" ? Object.keys(remotesKept) : card.do === "emote" ? [...EMOTES, ...madeEmotes.map((e) => e.name)]
+      : [...new Set([...behaviors.map((b) => b.id), ...(card.value ? [card.value] : [])])];
+    if (!options.length) pick.appendChild(Object.assign(document.createElement("option"), { value: "", textContent: card.do === "remote" ? "Teach it a button first" : "Write one first" }));
     for (const o of options) pick.appendChild(Object.assign(document.createElement("option"), { value: o, textContent: o }));
     pick.value = card.value || options[0] || "";
     if (pick.value !== (card.value || "")) set(pick.value);
@@ -1413,6 +1463,8 @@ async function setEyeColour(hex) {
     $("#lights").value = lit;
     $("#lights-n").textContent = lit;
     lightsOff = String((mine && mine.values && mine.values.lights_off) || "").split(",").filter(Boolean);
+    behaviorsOff = String((mine && mine.values && mine.values.behaviors_off) || "").split(",").filter(Boolean);
+    showBehaviors();
     showReactions();
     cardsKept = parsed(mine && mine.values && mine.values.cards);
     remotesKept = parsed(mine && mine.values && mine.values.ir_codes);
@@ -1462,6 +1514,189 @@ async function setEyeColour(hex) {
   drawSwatches();
 })();
 
+// --- Behaviors, written in C: files on this computer, read and saved by a helper here ("behaviors") --------
+
+const BEHAVIOR_API = [
+  ["void on_start(void)", "It starts, or you turn the behavior on"],
+  ["void on_tick(float seconds)", "About 20 times a second"],
+  ["void on_touch(bot_touch how)", "BOT_TAP, BOT_STROKE_FORWARD, BOT_STROKE_BACK, BOT_HOLD, BOT_SCREEN_TAP, BOT_SHAKEN"],
+  ["void on_state(bot_state now, bot_state before)", "Fell asleep, woke, started listening..."],
+  ["void on_person(const char *name, int here)", "Someone it knows came into view, or left"],
+  ["void on_heard(const char *words)", "What was said to it"],
+  ["void on_card(const char *name)", "An NFC card held to its head"],
+  ["void on_news(const char *title, const char *text)", "Flash showed something on it"],
+  ["void on_run(const char *words)", "Run, here, from a card, or asked of Flash"],
+  ["bot_face(name, seconds)", "happy, nod, love, dizzy..."],
+  ["bot_look(right, up), bot_home()", "Turn its head, in degrees"],
+  ["bot_lights(how, 0xRRGGBB, seconds)", "BOT_SOLID, BOT_BREATHE, BOT_SPIN, BOT_FLASH, BOT_RAINBOW, BOT_SWEEP, BOT_LIGHTS_OFF"],
+  ["bot_say(words), bot_beep(), bot_tune(0 to 4)", "Its voice and sounds"],
+  ["bot_show(title, text), bot_picture(art, colours, seconds)", "A card, or pixel art on its face"],
+  ["bot_ask(question), bot_press(button)", "Ask Flash, or press a learned remote button"],
+  ["bot_wake(), bot_sleep(), bot_wait(seconds)", "bot_wait holds up only this behavior"],
+  ["bot_sees(&right, &up), bot_sees_person(name)", "A face in view, and whose"],
+  ["bot_doing(), bot_talking(), bot_touched()", "What it is up to"],
+  ["bot_clock(&hour, &minute), bot_light(), bot_battery(), bot_tilt(&x, &y, &z)", "The time, the room, itself"],
+  ["bot_log(\"%d\", n)", "A line here, under the behavior"],
+];
+for (const [what, does] of BEHAVIOR_API)
+  $("#bhv-api").append(Object.assign(document.createElement("dt"), { textContent: what }), Object.assign(document.createElement("dd"), { textContent: does }));
+let behaviors = [], behaviorsOn = null, behaviorsOff = [], behaviorOpen = null, behaviorKey = "", behaviorParts = [];
+// Its helper's own signals go to the pages, never to a robot.
+const askBehaviors = (name, data = {}) => Flash.request("extension-signal", "bot", { signal: name, data, to: "page" }).catch((e) => Flash.toast(e.message));
+function behaviorHeard(which, d, from) {
+  if (which === "behaviors") {
+    behaviors = d.list || [];
+    $("#bhv-where").textContent = `They are kept in ${d.folder}, so your own editor works too. Everything they can use is in ${d.header}.`
+      + (d.more ? ` ${d.more} more there aren't shown here.` : "");
+  } else if (which === "behavior-state") {
+    if (from && chosenRobot && from !== chosenRobot) return;
+    behaviorsOn = d.list || [];
+  } else if (which === "behavior-text") {
+    if (d.id !== behaviorOpen) return;
+    behaviorParts[d.part] = d.text;
+    if (behaviorParts.filter((p) => p !== undefined).length === d.parts) $("#bhv-code").value = behaviorParts.join("");
+    return;
+  } else if (which === "behavior-saved") {
+    if (d.key && d.key !== behaviorKey) return;
+    behaviorKey = "";
+    $("#bhv-save").disabled = false;
+    $("#bhv-said").textContent = d.said || "";
+    $("#bhv-errors").hidden = !(d.errors || []).length;
+    $("#bhv-errors").textContent = (d.errors || []).join("\n");
+    if (d.ok) { behaviorOpen = d.id; $("#bhv-name").value = d.id; $("#bhv-name").readOnly = true; $("#bhv-remove").hidden = false; }
+    return;
+  } else return;
+  showBehaviors();
+  showCards();
+}
+function behaviorWords(file, on) {
+  if (!on) return behaviorsOn === null ? "" : "Not on the robot yet";
+  if (file && on.code !== file.code) return "Changed since it was put on the robot";
+  if (on.state === "off") return "Off";
+  if (on.state === "stopped") return on.why || "Stopped";
+  return on.log || (on.state === "on" ? "On" : "Starting");
+}
+function showBehaviors() {
+  const list = $("#bhv-list"), on = new Map((behaviorsOn || []).map((b) => [b.id, b]));
+  list.replaceChildren();
+  const ids = [...new Set([...behaviors.map((b) => b.id), ...on.keys()])].sort();
+  let waiting = false;
+  if (!ids.length) list.append(Object.assign(document.createElement("p"), { className: "note", style: "text-align:left;margin:0", textContent: "None yet." }));
+  for (const id of ids) {
+    const file = behaviors.find((b) => b.id === id), its = on.get(id);
+    if (file && (!its || its.code !== file.code)) waiting = true;
+    const row = Object.assign(document.createElement("div"), { className: "bhv" });
+    const top = Object.assign(document.createElement("div"), { className: "bhv-top" });
+    const who = Object.assign(document.createElement("div"), { className: "who", textContent: id });
+    const acts = Object.assign(document.createElement("div"), { className: "acts" });
+    const button = (label, does) => { const b = Object.assign(document.createElement("button"), { type: "button", textContent: label }); b.onclick = does; acts.append(b); };
+    if (its && its.run && its.state === "on") button("Run", () => signal("behavior-run", { id, words: "" }));
+    if (its && its.state === "stopped") button("Try again", () => signal("behavior-retry", { id }));
+    if (file) button("Edit", () => editBehavior(id));
+    if (its) {
+      const off = behaviorsOff.includes(id);
+      button(off ? "Turn on" : "Turn off", () => {
+        behaviorsOff = off ? behaviorsOff.filter((b) => b !== id) : [...behaviorsOff, id];
+        Promise.resolve(setting("behaviors_off", behaviorsOff.join(","))).catch((e) => Flash.toast(e.message));
+        showBehaviors();
+      });
+    }
+    top.append(who, acts);
+    row.append(top);
+    if (file && file.about) row.append(Object.assign(document.createElement("div"), { className: "meta", textContent: file.about }));
+    const words = !file ? "On the robot, but its file is gone: it goes with the next update" : behaviorWords(file, its);
+    if (words) row.append(Object.assign(document.createElement("div"), { className: "meta" + (its && its.state === "stopped" ? " bad" : ""), textContent: words }));
+    list.append(row);
+  }
+  $("#bhv-install").hidden = !waiting;
+}
+function editBehavior(id) {
+  behaviorOpen = id;
+  behaviorKey = "";
+  behaviorParts = [];
+  $("#bhv-edit").hidden = false;
+  $("#bhv-save").disabled = false;
+  $("#bhv-said").textContent = "";
+  $("#bhv-errors").hidden = true;
+  $("#bhv-name").value = id || "";
+  $("#bhv-name").readOnly = !!id;
+  $("#bhv-remove").hidden = !id;
+  $("#bhv-code").value = id ? "" : BEHAVIOR_START;
+  if (id) askBehaviors("behavior-read", { id });
+  else $("#bhv-name").focus();
+  $("#bhv-edit").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+const BEHAVIOR_START = `// Says hi when you stroke its head.
+#include "flashbot.h"
+
+void on_touch(bot_touch how) {
+  if (how != BOT_STROKE_FORWARD) return;
+  bot_lights(BOT_RAINBOW, 0, 3);
+  bot_say("Hi there!");
+}
+
+// Run on the Flash Bot page, or "run hello" said to Flash.
+void on_run(const char *words) {
+  for (int i = 0; i < 2; i++) {
+    bot_look(-20, 10);
+    bot_wait(0.4);
+    bot_look(20, 10);
+    bot_wait(0.4);
+  }
+  bot_home();
+}
+`;
+// Its text in pieces a signal can carry (4,000 characters as Flash writes them: anything past plain letters takes six).
+function behaviorPieces(text) {
+  const out = [];
+  let part = "", size = 0;
+  for (const c of text) {
+    const cost = [...JSON.stringify(c).slice(1, -1)].reduce((n, u) => n + (u.codePointAt(0) > 126 ? 6 * u.length : 1), 0);
+    if (size + cost > 3000) { out.push(part); part = ""; size = 0; }
+    part += c;
+    size += cost;
+  }
+  out.push(part);
+  return out;
+}
+$("#bhv-save").onclick = async () => {
+  const id = $("#bhv-name").value.trim().replace(/\.c$/, ""), text = $("#bhv-code").value;
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,23}$/.test(id)) { $("#bhv-said").textContent = "Name it with letters, digits, - and _, starting with a letter."; $("#bhv-name").focus(); return; }
+  if (!behaviorOpen && behaviors.some((b) => b.id.toLowerCase() === id.toLowerCase())) { $("#bhv-said").textContent = `There's one called ${id} already.`; $("#bhv-name").focus(); return; }
+  const key = behaviorKey = Math.random().toString(36).slice(2);
+  $("#bhv-save").disabled = true;
+  $("#bhv-said").textContent = "Saving...";
+  const parts = behaviorPieces(text);
+  for (let part = 0; part < parts.length; part++) await askBehaviors("behavior-save", { id, key, part, parts: parts.length, text: parts[part] });
+  setTimeout(async () => {
+    if (behaviorKey !== key) return;
+    behaviorKey = "";
+    $("#bhv-save").disabled = false;
+    $("#bhv-said").textContent = "It wasn't saved. " + (await helperTrouble("behaviors")).text;
+  }, 12000);
+};
+$("#bhv-remove").onclick = async () => {
+  const id = behaviorOpen;
+  if (!id || !(await ask(`Remove ${id}?`, "Its file moves to the \"removed\" folder beside the others. The robot keeps it until its next update.", "Remove"))) return;
+  askBehaviors("behavior-remove", { id });
+  $("#bhv-edit").hidden = true;
+};
+$("#bhv-close").onclick = () => { $("#bhv-edit").hidden = true; behaviorOpen = null; };
+$("#bhv-new").onclick = () => editBehavior(null);
+$("#bhv-install").onclick = () => { startInstall("wifi"); $("#fw-step").scrollIntoView({ behavior: "smooth", block: "center" }); };
+// Tab indents, as in any code editor; Escape first lets it move on as usual.
+let bhvTab = true;
+$("#bhv-code").addEventListener("focus", () => { bhvTab = true; });
+$("#bhv-code").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { bhvTab = false; return; }
+  if (e.key !== "Tab" || e.shiftKey || !bhvTab) return;
+  e.preventDefault();
+  const box = e.target, at = box.selectionStart;
+  box.setRangeText("  ", at, box.selectionEnd, "end");
+});
+askBehaviors("behaviors?");
+signal("behavior-how");
+
 // --- Its firmware: built and written by the installer on this computer ------------------
 
 // One of its helpers on this computer (the face finder "eyes", the firmware "installer") didn't
@@ -1477,7 +1712,7 @@ async function helperTrouble(which) {
   const one = found.find((s) => s.name === which);
   if (!one) return { text: "This copy of Flash Bot is older than its helpers. Update it (flash update bot), then quit Flash and open it again." };
   if (!one.started) return { text: "Flash hasn't started the robot's helpers. Quit Flash and open it again." };
-  if (!one.running) return { text: `The ${which === "eyes" ? "face finder" : "installer"} on this computer stopped`
+  if (!one.running) return { text: `The ${which === "eyes" ? "face finder" : which === "behaviors" ? "helper that keeps behaviors" : "installer"} on this computer stopped`
     + (one.stops > 1 ? ` (${one.stops} times)` : "") + ". The end of what it said is below.", log: one.log };
   return { text: helperSilent(which, one.log || ""), log: one.log };
 }
@@ -1493,6 +1728,7 @@ function helperSilent(which, log) {
     return `The ${name} heard you and has started, but hasn't said how it's going yet. Give it a moment; the steps show here as they come.`;
   if (/Installing OpenCV/.test(last))
     return "The face finder is still installing OpenCV (once, a few minutes). Try again when it's done.";
+  if (which === "behaviors") return "The helper that keeps behaviors didn't answer. Quit Flash and open it again.";
   if (/Ready|waiting/i.test(last))
     return `The ${name} is running and waiting, but your request never reached it. Usually that means it was started `
       + "before Flash last restarted or updated and lost its line to Flash. Quit Flash and open it again, then try once more.";

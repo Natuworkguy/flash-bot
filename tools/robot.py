@@ -533,6 +533,7 @@ def cards() -> str:
                 "remote": f"presses the remote button {value!r}", "lights": f"sets its lights to {value}",
                 "sleep": "sends it to sleep", "deep_sleep": "sends it into deep sleep", "wake": "wakes it to listen", "home": "looks home",
                 "emote": f"makes a {value} face", "script": f"runs ~/.flash/bot-scripts/{value} on this computer",
+                "behavior": f"runs its behavior {value}",
                 "key": "is a key: tapping it allows the question Flash is waiting on"}.get(what, "nothing yet")
         said.append(f"{card.get('name') or uid} ({uid}): {does}")
     return "NFC cards it knows: " + "; ".join(said) + "."
@@ -776,6 +777,23 @@ def main() -> None:
             print(said)
             if said.startswith("Error"):
                 sys.exit(1)
+        elif action in ("behaviors", "write_behavior", "run_behavior"):
+            import behaviors
+
+            name = str(args.get("behavior") or args.get("name") or "").strip().removesuffix(".c")
+            if action == "behaviors":
+                said = behaviors.described()
+            elif action == "write_behavior":
+                said = behaviors.written(name, str(args.get("code") or ""))
+            elif behaviors.path_of(name) is None:
+                said = f"Error: there's no behavior called {name!r}."
+            else:
+                signal("behavior-run", id=name, words=str(args.get("text") or "")[:500])
+                said = (f"Told {where.get('device', 'the robot')} to run {name}. Nothing happens if that behavior isn't "
+                        "on it yet, is off, or has no on_run: the Flash Bot page says which.")
+            print(said)
+            if said.startswith("Error"):
+                sys.exit(1)
         elif action == "deep_sleep":
             signal("deep-sleep")
             print(f"{where.get('device', 'The robot')} is going into deep sleep: screen, lights and servos off until its "
@@ -791,7 +809,7 @@ def main() -> None:
             shot["text"] += " " + in_view()
             print(json.dumps(shot))
         else:
-            print("Error: action is look, see, emote, show, clear_face, home, timer, alarm, focus, cancel_timers, night_camera, remember_face, forget_face, set_owner, who, update_firmware, deep_sleep, wake_up, lights, remote, cards, card_script, emote, make_emote, forget_emote or emotes.")
+            print("Error: action is look, see, emote, show, clear_face, home, timer, alarm, focus, cancel_timers, night_camera, remember_face, forget_face, set_owner, who, update_firmware, deep_sleep, wake_up, lights, remote, cards, card_script, emote, make_emote, forget_emote, emotes, behaviors, write_behavior or run_behavior.")
             sys.exit(1)
     except (RuntimeError, OSError, urllib.error.URLError, ValueError) as exc:
         print(f"Error: {exc}")

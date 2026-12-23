@@ -41,6 +41,8 @@ HERE = Path(__file__).resolve().parent
 # Update from the robot's own menu: the extension is brought up to date first, which restarts this
 # helper, so what is left to do is written here and picked up again as it starts.
 PENDING = Path.home() / ".flash" / "bot-update-pending.json"
+LEFT_OUT = "Behavior left out: "  # firmware/behaviors.py, on a behavior in C that doesn't compile
+left_out: list[str] = []          # by the last build
 PIO_VENV = Path.home() / ".flash" / "bot-platformio"
 FIRMWARE = HERE.parent / "firmware"
 BUILT = FIRMWARE / ".pio" / "build" / "stackchan" / "firmware.bin"
@@ -133,9 +135,14 @@ def build(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]
     step, said = "Building the firmware", 0.0
     tail: list[str] = []
     errors: list[str] = []
+    left_out.clear()
     for raw in process.stdout:
         line = raw.strip()
         if not line:
+            continue
+        if line.startswith(LEFT_OUT):
+            left_out.append(line[len(LEFT_OUT):])
+            tell("working", step, line)
             continue
         tail = (tail + [line])[-12:]
         if ERROR.search(line) and len(errors) < 8:
@@ -156,6 +163,15 @@ def build(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]
         # The compiler's own words first: the tail only says which file stopped it.
         return False, errors + ["", *tail[-4:]]
     return process.returncode == 0, tail
+
+
+def without() -> str:
+    """After it worked: which behaviors written in C aren't in it, and why."""
+
+    if not left_out:
+        return ""
+    names = sorted({line.split(".c:", 1)[0] for line in left_out})
+    return f" Left out {', '.join(names)}: see Behaviors on the page, or what it said below."
 
 
 def unreachable(address: str, exc: BaseException) -> str:
@@ -342,7 +358,7 @@ def install_wifi() -> None:
             tell("working", "The robot's firmware doesn't download updates itself: sending it straight to the "
                             "robot instead")
             send(BUILT.read_bytes(), where)
-        tell("done", "Updated. The robot is restarting into it.")
+        tell("done", "Updated. The robot is restarting into it." + without(), "\n".join(left_out))
     except (OSError, RuntimeError, subprocess.SubprocessError, urllib.error.URLError) as exc:
         tell("failed", str(exc))
     finally:
@@ -425,7 +441,7 @@ def install() -> None:
         tell("working", "Finding the robot")
         ok, tail = build(pio, upload=True, port=usb_port(pio))
         if ok:
-            tell("done", "Installed. The robot is restarting.")
+            tell("done", "Installed. The robot is restarting." + without(), "\n".join(left_out))
         else:
             text = "\n".join(tail)
             if re.search(r"could not open port|No such file or directory: '/dev|Please specify `upload_port`|"

@@ -539,6 +539,68 @@ def cards() -> str:
     return "NFC cards it knows: " + "; ".join(said) + "."
 
 
+WHERE = Path.home() / ".flash" / "bot-faces" / "where.json"
+WHERE_FRESH = 6   # seconds: older than this, nothing is keeping it
+WHERE_LOOK = 60   # seconds: seen longer ago than this, the robots look round before answering
+
+
+def where_now() -> dict:
+    """Where everybody is, as this computer's helper last worked it out ({} when it isn't doing that)."""
+
+    try:
+        now = json.loads(WHERE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return now if isinstance(now, dict) and time.time() - now.get("at", 0) < WHERE_FRESH else {}
+
+
+def ago(seconds: float) -> str:
+    return "now" if seconds < 5 else f"{round(seconds)} seconds ago" if seconds < 90 else f"{round(seconds / 60)} minutes ago"
+
+
+def where_is(name: str, look: bool | None) -> str:
+    """Where NAME is, or everybody (""). LOOK: the robots look round first; None, only if what's known is old."""
+
+    # Where people are is for whoever runs this Flash, asking on a screen of their own. Never at a robot: it can't be
+    # sure who is speaking to it, and it would say the answer to the whole room.
+    role, asked_from = os.environ.get("FLASH_TURN_ROLE"), os.environ.get("FLASH_TURN_FROM", "")
+    if role is None:
+        return "Error: this Flash can't tell who is asking, so it can't say where people are: update Flash."
+    if role != "owner":
+        return "Error: only this Flash's owner may ask where people are. Say that; don't guess where anyone is."
+    if asked_from not in ("typed", "voice") or os.environ.get("FLASH_TURN_DEVICE_KIND") in ("robot", "tv"):
+        return ("Error: where people are is told only to the owner asking on their own screen, not through a robot or "
+                "with nobody asking. Say they can type it to Flash, or look at the plan on the Flash Bot page.")
+    now = where_now()
+    if not now:
+        return ("Error: the robots aren't working out where people are. The user turns it on and places the robots on "
+                "the Flash Bot page, under Where everybody is.")
+    on = [r["name"] for r in now["robots"] if r["on"]]
+    if not on:
+        return "Error: none of the robots on the plan is sending pictures: " + "; ".join(
+            f"{r['name']} ({r.get('why', 'off')})" for r in now["robots"]) + "."
+    wanted = " ".join(name.lower().split())
+    mine = [p for p in now["people"] if not wanted or p["name"].lower() == wanted]
+    if look or (look is None and (not mine or time.time() - max(p["at"] for p in mine) > WHERE_LOOK)):
+        asked = time.time()
+        api("extension-signal", "bot", signal="where-look", data={}, to="page")
+        while time.time() - asked < 20:
+            time.sleep(0.5)
+            now = where_now() or now
+            if now["looked"] >= asked:
+                break
+        mine = [p for p in now["people"] if not wanted or p["name"].lower() == wanted]
+    said = [f"{p['name'] or 'Someone'}: {p['place'] or 'on the plan'}, {ago(time.time() - p['at'])} "
+            f"(within about {max(p['give'], 0.3):.1f} m; seen by {' and '.join(p['by']) or 'one robot'})" for p in mine]
+    limits = ("They only see faces turned toward a robot, within about 3 or 4 metres, and only name people who agreed to be "
+              "located: not seen doesn't mean not there.")
+    if not said:
+        known = {n.lower() for n in faces_state().get("people", [])}
+        return (f"The robots ({', '.join(on)}) don't see {name if wanted else 'anyone'}"
+                + (f", or don't know a {name}" if wanted and wanted not in known else "") + f". {limits}")
+    return "; ".join(said) + f". {limits}"
+
+
 OWNER_ONLY = ("Its owner's face can't be set or changed from here: only on the Flash Bot page (Face recognition), "
               "by the user.")
 
@@ -777,6 +839,11 @@ def main() -> None:
             print(said)
             if said.startswith("Error"):
                 sys.exit(1)
+        elif action == "where":
+            said = where_is(str(args.get("name") or ""), args.get("see") if isinstance(args.get("see"), bool) else None)
+            print(said)
+            if said.startswith("Error"):
+                sys.exit(1)
         elif action in ("behaviors", "write_behavior", "run_behavior"):
             import behaviors
 
@@ -809,7 +876,7 @@ def main() -> None:
             shot["text"] += " " + in_view()
             print(json.dumps(shot))
         else:
-            print("Error: action is look, see, emote, show, clear_face, home, timer, alarm, focus, cancel_timers, night_camera, remember_face, forget_face, set_owner, who, update_firmware, deep_sleep, wake_up, lights, remote, cards, card_script, emote, make_emote, forget_emote, emotes, behaviors, write_behavior or run_behavior.")
+            print("Error: action is look, see, emote, show, clear_face, home, timer, alarm, focus, cancel_timers, night_camera, remember_face, forget_face, set_owner, who, update_firmware, deep_sleep, wake_up, lights, remote, cards, card_script, emote, make_emote, forget_emote, emotes, behaviors, write_behavior, run_behavior or where.")
             sys.exit(1)
     except (RuntimeError, OSError, urllib.error.URLError, ValueError) as exc:
         print(f"Error: {exc}")

@@ -1288,6 +1288,22 @@ static void onEvent(const Event& e) {
       behaviorsAsked = true;
       return;
     }
+    if (!strcmp(e.id, "look-round")) {
+      // The robots looking all the way round for people, together: not while it is talking with someone or showing
+      // them something, nor kept asleep; asleep, only when someone asked (not one of its regular rounds).
+      JsonDocument data;
+      deserializeJson(data, e.text);
+      const State now = mood.state();
+      if (mood.held() || now == State::Listening || now == State::Thinking || now == State::Speaking ||
+          now == State::Alert || waitingReply || Voice::ringing() || Enrol::active() || Ota::active())
+        return;
+      if (data["done"] | false) {
+        if (now != State::Sleep) mood.goHome(t);
+      } else if (now != State::Sleep || (data["wake"] | false)) {
+        mood.steer(constrain(data["x"] | 0.0f, -1.0f, 1.0f) * YAW_LIMIT, homePitch, t);
+      }
+      return;
+    }
     if (!strcmp(e.id, "screen-black")) {
       screenOff = true;  // "Screen black" on the Flash Bot page: dark until it is touched
       return;
@@ -1348,6 +1364,7 @@ static void onEvent(const Event& e) {
       deserializeJson(data, e.text);
       if (data["on"] | false) Viewer::allowTracking(data["key"] | "");
       else Viewer::stopTracking();
+      face.setLocating((data["on"] | false) && (data["where"] | false));
       statusWanted = true;
       return;
     }
@@ -2206,6 +2223,7 @@ void loop() {
   }
 
   // About 30 frames a second: the face, and the head after it.
+  Camera::headAt(head.yaw());
   LOOP_AT("drawing my face");
   if (millis() - lastFrame >= 33) {
     float dt = (millis() - lastFrame) / 1000.0f;

@@ -23,7 +23,10 @@ void share(bool on, bool boxes);
 bool sharing();
 // The latest of those JPEGs, copied into OUT (ROOM bytes): its length, 0 if none newer than SEQ
 // (which it updates).
-size_t latest(uint8_t* out, size_t room, uint32_t& seq);
+size_t latest(uint8_t* out, size_t room, uint32_t& seq, float* yaw = nullptr, bool* still = nullptr);
+// Where the head points (degrees right of straight ahead), told each frame: kept with each picture as it is taken,
+// and whether the head had been still a moment by then, so the computer knows which way a face in it is.
+void headAt(float yaw);
 // Its own screen showing what it sees (while it learns someone's face): while ON, each picture
 // is kept, mirrored and dimmed, for preview() to draw. Kept only until the next; never saved.
 void previewOn(bool on);

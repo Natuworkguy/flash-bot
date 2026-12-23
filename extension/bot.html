@@ -147,6 +147,27 @@
   @keyframes fw-slide { from { margin-left: -30%; } to { margin-left: 100%; } }
   .fw-log { font: 11px/1.5 var(--mono); color: var(--text-3); background: var(--hover); border-radius: 8px; padding: 8px 10px;
     margin: 10px 0 0; max-height: 140px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  /* Where everybody is: the plan of the room, seen from above. */
+  .plan { display: block; width: 100%; max-height: 420px; margin: 14px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--hover); touch-action: none; }
+  .plan.aiming { cursor: crosshair; }
+  .plan text { font: 11px var(--sans); fill: var(--text-2); text-anchor: middle; pointer-events: none; }
+  .plan .grid { stroke: var(--border); stroke-width: 1; }
+  .plan .bot { fill: var(--accent); cursor: grab; }
+  .plan .bot.off { fill: var(--text-3); }
+  .plan .view { fill: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
+  .plan .spot { fill: var(--text-3); cursor: grab; }
+  .plan .picked { stroke: var(--text); stroke-width: 2; }
+  .plan .give { fill: color-mix(in srgb, var(--add) 18%, transparent); pointer-events: none; }
+  .plan .them { fill: var(--add); pointer-events: none; }
+  .plan .old { opacity: .45; }
+  .plan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+  .plan-row[hidden] { display: none; }
+  .plan-row input[type=number] { width: 72px; }
+  .plan-row input[type=range] { width: 180px; accent-color: var(--accent); }
+  .plan-who { display: grid; gap: 8px; margin-top: 14px; }
+  .plan-who[hidden] { display: none; }
+  .plan-who .keep { margin: 0; }
+  #where-body[hidden] { display: none; }
   /* Behaviors in C: one a row, and the editor under them. */
   .bhv { padding: 12px 0; }
   .bhv + .bhv { border-top: 1px solid var(--border); }
@@ -344,6 +365,38 @@
       better over time (other light, other angles). Faces are kept on this computer as numbers, never as pictures;
       Forget deletes them. Needs Find faces on this computer. On the robot itself, hold its screen and tap Face ID: pick
       who, or Someone new and say your name.</p>
+  </div>
+
+  <h2>Where everybody is</h2>
+  <div class="card" id="where-card">
+    <label class="keep" style="margin:0"><input type="checkbox" id="where-on"> Work it out from all my robots together</label>
+    <p class="note" style="text-align:left;margin:10px 0 0" id="where-line">Off. Put two or more robots on a plan of the room, and they work out who is where.</p>
+    <div id="where-body" hidden>
+      <svg class="plan" id="plan" role="img" aria-label="The room from above, with the robots and the people they see"></svg>
+      <div class="plan-row" id="plan-robots"></div>
+      <div class="plan-row" id="plan-pick" hidden>
+        <span id="plan-pick-name"></span>
+        <label id="plan-face-row">Faces <input type="range" id="plan-facing" min="0" max="359" step="1"></label>
+        <button type="button" id="plan-off">Take it off the plan</button>
+      </div>
+      <div class="plan-row">
+        <label>Room <input type="number" id="plan-wide" min="1" max="60" step="0.5" aria-label="Room width in metres"></label>
+        <label>by <input type="number" id="plan-deep" min="1" max="60" step="0.5" aria-label="Room depth in metres"> metres</label>
+      </div>
+      <form class="plan-row" id="plan-place"><input type="text" id="plan-name" maxlength="40" placeholder="Kitchen, Sam's desk..." autocomplete="off" aria-label="A place on the plan"><button type="submit">Add this place</button></form>
+      <div class="plan-row">
+        <button type="button" class="primary" id="where-look">Look round now</button>
+        <button type="button" id="where-line-up">Line them up</button>
+        <label>Look round <select id="where-every"><option value="0">only when asked</option><option value="5">every 5 minutes</option><option value="15">every 15 minutes</option><option value="60">every hour</option></select></label>
+      </div>
+      <p class="note" id="where-said" style="text-align:left" role="status"></p>
+      <div class="plan-who" id="where-who"></div>
+      <details class="bhv-help">
+        <summary>How it works, and who it names</summary>
+        <p class="note" style="text-align:left;margin:12px 0 0">Each robot's camera tells which way a face is, and roughly how far. Drag every robot to where it stands and turn it the way it faces, then stand in view of them, press Line them up and click where you are: they work out the rest from your face.</p>
+        <p class="note" style="text-align:left;margin:10px 0 0">They see faces turned toward them, within about 3 or 4 metres, so not seen doesn't mean not there. They name only people whose faces they know and who are ticked here; everyone else is "someone". A pin on each robot's face shows it is on. Only the last place of each person is kept, on this computer, for 15 minutes, and only this Flash's owner and admins can see it here. Only the owner can ask Flash, not through a robot, where anyone in the room could.</p>
+      </details>
+    </div>
   </div>
 
   <h2>What it sees</h2>
@@ -603,6 +656,7 @@ async function findRobots() {
   pick.replaceChildren(...robotsKnown.map((r) => Object.assign(document.createElement("option"), { value: r.id, textContent: r.device + (r.desk ? " (on my desk)" : "") })));
   pick.value = chosenRobot;
   $("#robot-pick-row").hidden = robotsKnown.length < 2;
+  setTimeout(() => drawPlan());  // with their names on it, once this page is all here
 }
 $("#robot-pick").onchange = (e) => {
   try { localStorage.setItem("flashbot-robot", e.target.value); } catch { /* fine: this visit only */ }
@@ -671,7 +725,7 @@ Flash.on("*", (e) => {
   const said = e.from || (e.data && e.data.sim) || "";
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "status" && e.data && e.data.sim) simSeen[e.data.sim] = Date.now() / 1000;
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "status" && (!said || !chosenRobot || said === chosenRobot)) showStatus(e.data || {});
-  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-people") showPeople(e.data || {});
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-people") { showPeople(e.data || {}); whereKnown = (e.data || {}).people || []; showAgreed(); }
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "firmware-progress") showInstall(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "firmware-wipe-progress") showInstall(e.data || {}, "wipe");
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "face-setup") showFaceSetup(e.data || {});
@@ -690,6 +744,9 @@ Flash.on("*", (e) => {
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "ir-learned") irHeard(e.data || {});
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "emotes") { madeEmotes = (e.data || {}).emotes || []; showMadeEmotes(); showCards(); }
   if (e.type === "extension-signal" && e.name === "bot" && /^behavior/.test(e.signal || "")) behaviorHeard(e.signal, e.data || {}, said);
+  if (e.type === "extension-setting" && e.name === "bot" && e.id === "plan" && !planHeld) showPlan(e.value);
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "where-lined-up") $("#where-said").textContent = (e.data || {}).said || "";
+  if (e.type === "extension-signal" && e.name === "bot" && e.signal === "where-agreed") { whereAgreed = (e.data || {}).names || []; showAgreed(); }
   if (e.type === "extension-setting" && e.name === "bot" && e.id === "behaviors_off" && !("behaviors_off" in (ownOf(chosenRobot) || {}))) { behaviorsOff = String(e.value || "").split(",").filter(Boolean); showBehaviors(); }
   if (e.type === "extension-signal" && e.name === "bot" && e.signal === "nfc-tap") {
     const d = e.data || {};
@@ -1463,6 +1520,7 @@ async function setEyeColour(hex) {
     $("#lights").value = lit;
     $("#lights-n").textContent = lit;
     lightsOff = String((mine && mine.values && mine.values.lights_off) || "").split(",").filter(Boolean);
+    showPlan(mine && mine.values && mine.values.plan);
     behaviorsOff = String((mine && mine.values && mine.values.behaviors_off) || "").split(",").filter(Boolean);
     showBehaviors();
     showReactions();
@@ -1514,6 +1572,174 @@ async function setEyeColour(hex) {
   drawSwatches();
 })();
 
+// For the helpers on this computer: these go to them (and the pages), never to a robot.
+const askHelper = (name, data = {}) => Flash.request("extension-signal", "bot", { signal: name, data, to: "page" }).catch((e) => Flash.toast(e.message));
+
+// --- Where everybody is: the plan of the room, and what the robots work out (locate.py, on this computer) ---------
+
+// The "plan" setting: {on, every, wide, deep, size, robots: {id: {x, y, facing}}, places: [{name, x, y}]}, in metres
+// from the bottom left; facing in degrees clockwise from straight up the plan.
+let plan = { on: false, wide: 8, deep: 6, robots: {}, places: [] }, planPicked = null, planHeld = null, planAiming = false;
+let whereNow = {}, whereKnown = [], whereAgreed = [];
+const PX = 60;  // a metre on the drawing
+const svgEl = (tag, attrs, text) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text;
+  return el;
+};
+const planX = (x) => x * PX, planY = (y) => (plan.deep - y) * PX;
+function showPlan(value) {
+  const kept = typeof value === "string" ? parsed(value) : value || {};
+  plan = { on: !!kept.on, every: +kept.every || 0, wide: +kept.wide || 8, deep: +kept.deep || 6, size: +kept.size || 1,
+    robots: kept.robots || {}, places: Array.isArray(kept.places) ? kept.places : [] };
+  $("#where-on").checked = plan.on;
+  $("#where-body").hidden = !plan.on;
+  $("#plan-wide").value = plan.wide;
+  $("#plan-deep").value = plan.deep;
+  $("#where-every").value = String([5, 15, 60].includes(plan.every) ? plan.every : 0);
+  drawPlan();
+}
+function savePlan() {
+  drawPlan();
+  return Flash.request("extension-setting", "bot", { id: "plan", value: JSON.stringify(plan) }).catch((e) => Flash.toast(e.message));
+}
+const robotName = (id) => (robotsKnown.find((r) => r.id === id) || {}).device || "A robot that's gone";
+function drawPlan() {
+  const svg = $("#plan");
+  svg.setAttribute("viewBox", `-14 -14 ${plan.wide * PX + 28} ${plan.deep * PX + 28}`);
+  svg.classList.toggle("aiming", planAiming);
+  svg.replaceChildren();
+  for (let x = 0; x <= plan.wide; x++) svg.append(svgEl("line", { class: "grid", x1: planX(x), y1: 0, x2: planX(x), y2: plan.deep * PX }));
+  for (let y = 0; y <= plan.deep; y++) svg.append(svgEl("line", { class: "grid", x1: 0, y1: planY(y), x2: plan.wide * PX, y2: planY(y) }));
+  plan.places.forEach((p, i) => {
+    svg.append(svgEl("rect", { class: "spot" + (planPicked === `p${i}` ? " picked" : ""), x: planX(p.x) - 6, y: planY(p.y) - 6, width: 12, height: 12, rx: 3, "data-pick": `p${i}` }),
+      svgEl("text", { x: planX(p.x), y: planY(p.y) + 22 }, p.name));
+  });
+  const states = new Map((whereNow.robots || []).map((r) => [r.id, r]));
+  for (const [id, r] of Object.entries(plan.robots)) {
+    // What its camera covers with its head straight ahead: 56 degrees, out to about 3 metres.
+    const at = (deg) => { const a = (r.facing + deg) * Math.PI / 180; return `${planX(r.x + 3 * Math.sin(a))} ${planY(r.y + 3 * Math.cos(a))}`; };
+    svg.append(svgEl("path", { class: "view", d: `M ${planX(r.x)} ${planY(r.y)} L ${at(-28)} A ${3 * PX} ${3 * PX} 0 0 1 ${at(28)} Z` }),
+      svgEl("circle", { class: "bot" + (states.has(id) && !states.get(id).on ? " off" : "") + (planPicked === id ? " picked" : ""), cx: planX(r.x), cy: planY(r.y), r: 10, "data-pick": id }),
+      svgEl("text", { x: planX(r.x), y: planY(r.y) + 26 }, robotName(id)));
+  }
+  for (const p of whereNow.people || []) {
+    const old = Date.now() / 1000 - p.at > 5 ? " old" : "";
+    svg.append(svgEl("circle", { class: "give" + old, cx: planX(p.x), cy: planY(p.y), r: Math.max(0.3, p.give) * PX }),
+      svgEl("circle", { class: "them" + old, cx: planX(p.x), cy: planY(p.y), r: 6 }),
+      svgEl("text", { class: old, x: planX(p.x), y: planY(p.y) - 12 }, p.name || "Someone"));
+  }
+  const free = robotsKnown.filter((r) => !r.sim && !plan.robots[r.id]), row = $("#plan-robots");
+  row.replaceChildren(...free.map((r) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: `Add ${r.device}` });
+    b.onclick = () => { plan.robots[r.id] = { x: plan.wide / 2, y: plan.deep / 2, facing: 0 }; planPicked = r.id; savePlan(); };
+    return b;
+  }));
+  row.hidden = !free.length;
+  const robot = plan.robots[planPicked], place = /^p\d+$/.test(planPicked || "") && plan.places[+planPicked.slice(1)];
+  $("#plan-pick").hidden = !robot && !place;
+  $("#plan-face-row").hidden = !robot;
+  $("#plan-pick-name").textContent = robot ? robotName(planPicked) : place ? place.name : "";
+  if (robot) $("#plan-facing").value = (Math.round(robot.facing) % 360 + 360) % 360;
+  showWhere();
+}
+function sinceWords(seconds) { return seconds < 5 ? "now" : seconds < 90 ? `${Math.round(seconds)} s ago` : `${Math.round(seconds / 60)} min ago`; }
+function showWhere() {
+  const people = whereNow.people || [], on = Object.keys(plan.robots).length;
+  const trouble = (whereNow.robots || []).filter((r) => !r.on && r.why).map((r) => `${r.name}: ${r.why}.`).join(" ");
+  $("#where-line").textContent = !plan.on ? "Off. Put two or more robots on a plan of the room, and they work out who is where."
+    : !on ? "Add your robots to the plan, and drag each to where it stands."
+    : (people.map((p) => `${p.name || "Someone"} ${p.place || "on the plan"}, ${sinceWords(Date.now() / 1000 - p.at)}`).join(". ") || (whereNow.looking ? "Looking round" : "Nobody seen lately")) + "."
+      + (on === 1 ? " With one robot, how far away someone is stays a guess." : "") + (trouble ? ` ${trouble}` : "");
+}
+function showAgreed() {
+  const box = $("#where-who");
+  box.hidden = !whereKnown.length;
+  box.replaceChildren(Object.assign(document.createElement("span"), { className: "note", style: "margin:0;text-align:left", textContent: "Name these people, once they've agreed to it:" }),
+    ...whereKnown.map((name) => {
+      const label = Object.assign(document.createElement("label"), { className: "keep" });
+      const tick = Object.assign(document.createElement("input"), { type: "checkbox", checked: whereAgreed.includes(name) });
+      tick.onchange = () => askHelper("where-agree", { name, on: tick.checked });
+      label.append(tick, ` ${name}`);
+      return label;
+    }));
+}
+$("#where-on").onchange = (e) => { plan.on = e.target.checked; $("#where-body").hidden = !plan.on; if (!plan.on) whereNow = {}; savePlan(); };
+$("#where-every").onchange = (e) => { plan.every = +e.target.value; savePlan(); };
+for (const [id, key] of [["#plan-wide", "wide"], ["#plan-deep", "deep"]]) $(id).onchange = (e) => {
+  plan[key] = Math.min(60, Math.max(1, +e.target.value || plan[key]));
+  for (const one of [...Object.values(plan.robots), ...plan.places]) { one.x = Math.min(one.x, plan.wide); one.y = Math.min(one.y, plan.deep); }
+  e.target.value = plan[key];
+  savePlan();
+};
+$("#plan-facing").oninput = (e) => { const r = plan.robots[planPicked]; if (r) { r.facing = +e.target.value; planHeld = planHeld || "facing"; drawPlan(); } };
+$("#plan-facing").onchange = () => { planHeld = null; savePlan(); };
+$("#plan-off").onclick = () => {
+  if (plan.robots[planPicked]) delete plan.robots[planPicked];
+  else plan.places.splice(+String(planPicked).slice(1), 1);
+  planPicked = null;
+  savePlan();
+};
+$("#plan-place").onsubmit = (e) => {
+  e.preventDefault();
+  const name = $("#plan-name").value.trim();
+  if (!name) { $("#plan-name").focus(); return; }
+  $("#plan-name").value = "";
+  plan.places.push({ name, x: plan.wide / 2, y: plan.deep / 2 });
+  planPicked = `p${plan.places.length - 1}`;
+  savePlan();
+};
+$("#where-look").onclick = () => { askHelper("where-look"); $("#where-said").textContent = "Looking round."; setTimeout(() => { if ($("#where-said").textContent === "Looking round.") $("#where-said").textContent = ""; }, 13000); };
+$("#where-line-up").onclick = () => {
+  planAiming = !planAiming;
+  $("#where-said").textContent = planAiming ? "Click on the plan where you'll stand, then go there and face the robots. They look round in 8 seconds." : "";
+  drawPlan();
+};
+// The place on the plan under the pointer, in metres, to the nearest 5 cm.
+function planPoint(e) {
+  const m = $("#plan").getScreenCTM();
+  if (!m) return { x: 0, y: 0 };
+  const x = (e.clientX - m.e) / m.a / PX, y = plan.deep - (e.clientY - m.f) / m.d / PX;
+  const snug = (v, most) => Math.round(Math.min(most, Math.max(0, v)) * 20) / 20;
+  return { x: snug(x, plan.wide), y: snug(y, plan.deep) };
+}
+$("#plan").addEventListener("pointerdown", (e) => {
+  if (planAiming) {
+    planAiming = false;
+    const at = planPoint(e);
+    $("#where-said").textContent = `Stand there and face the robots. They look round in 8 seconds, for about 12.`;
+    setTimeout(() => askHelper("where-line-up", at), 8000);
+    drawPlan();
+    return;
+  }
+  planPicked = e.target.getAttribute && e.target.getAttribute("data-pick");
+  planHeld = planPicked;
+  if (planHeld && e.pointerId !== undefined) $("#plan").setPointerCapture?.(e.pointerId);
+  drawPlan();
+});
+$("#plan").addEventListener("pointermove", (e) => {
+  const one = planHeld && (plan.robots[planHeld] || plan.places[+String(planHeld).slice(1)]);
+  if (one) { Object.assign(one, planPoint(e)); drawPlan(); }
+});
+$("#plan").addEventListener("pointerup", () => { if (planHeld) { planHeld = null; savePlan(); } });
+// Asked of Flash by pressing a button of this extension's own, which answers this page alone: where people are never
+// goes out to every page as a signal would.
+let whereAsking = false;
+async function askWhere() {
+  if (!plan.on || document.hidden || whereAsking || !Object.keys(plan.robots).length) return;
+  whereAsking = true;
+  try {
+    let got = await Flash.request("extension-press", "bot", { id: "where_now" });
+    for (let i = 0; i < 20 && got.running; i++) { await new Promise((ok) => setTimeout(ok, 250)); got = await Flash.request("extension-press-status", "bot", { id: "where_now" }); }
+    whereNow = parsed(got.output);
+    if (!planHeld) drawPlan();
+  } catch { /* an older Flash, or not one this person may ask */ }
+  whereAsking = false;
+}
+setInterval(askWhere, 3000);
+askHelper("where-agree", { name: "" });
+
 // --- Behaviors, written in C: files on this computer, read and saved by a helper here ("behaviors") --------
 
 const BEHAVIOR_API = [
@@ -1541,8 +1767,6 @@ const BEHAVIOR_API = [
 for (const [what, does] of BEHAVIOR_API)
   $("#bhv-api").append(Object.assign(document.createElement("dt"), { textContent: what }), Object.assign(document.createElement("dd"), { textContent: does }));
 let behaviors = [], behaviorsOn = null, behaviorsOff = [], behaviorOpen = null, behaviorKey = "", behaviorParts = [];
-// Its helper's own signals go to the pages, never to a robot.
-const askBehaviors = (name, data = {}) => Flash.request("extension-signal", "bot", { signal: name, data, to: "page" }).catch((e) => Flash.toast(e.message));
 function behaviorHeard(which, d, from) {
   if (which === "behaviors") {
     behaviors = d.list || [];
@@ -1622,7 +1846,7 @@ function editBehavior(id) {
   $("#bhv-name").readOnly = !!id;
   $("#bhv-remove").hidden = !id;
   $("#bhv-code").value = id ? "" : BEHAVIOR_START;
-  if (id) askBehaviors("behavior-read", { id });
+  if (id) askHelper("behavior-read", { id });
   else $("#bhv-name").focus();
   $("#bhv-edit").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -1667,7 +1891,7 @@ $("#bhv-save").onclick = async () => {
   $("#bhv-save").disabled = true;
   $("#bhv-said").textContent = "Saving...";
   const parts = behaviorPieces(text);
-  for (let part = 0; part < parts.length; part++) await askBehaviors("behavior-save", { id, key, part, parts: parts.length, text: parts[part] });
+  for (let part = 0; part < parts.length; part++) await askHelper("behavior-save", { id, key, part, parts: parts.length, text: parts[part] });
   setTimeout(async () => {
     if (behaviorKey !== key) return;
     behaviorKey = "";
@@ -1678,7 +1902,7 @@ $("#bhv-save").onclick = async () => {
 $("#bhv-remove").onclick = async () => {
   const id = behaviorOpen;
   if (!id || !(await ask(`Remove ${id}?`, "Its file moves to the \"removed\" folder beside the others. The robot keeps it until its next update.", "Remove"))) return;
-  askBehaviors("behavior-remove", { id });
+  askHelper("behavior-remove", { id });
   $("#bhv-edit").hidden = true;
 };
 $("#bhv-close").onclick = () => { $("#bhv-edit").hidden = true; behaviorOpen = null; };
@@ -1694,7 +1918,7 @@ $("#bhv-code").addEventListener("keydown", (e) => {
   const box = e.target, at = box.selectionStart;
   box.setRangeText("  ", at, box.selectionEnd, "end");
 });
-askBehaviors("behaviors?");
+askHelper("behaviors?");
 signal("behavior-how");
 
 // --- Its firmware: built and written by the installer on this computer ------------------

@@ -77,11 +77,21 @@ bool Face::showPicture(const uint8_t* jpeg, size_t n, const String& text) {
 
 void Face::present() { Screen::present(sprite_); }
 
+// A map pin, top left (beside the camera's red light when that is on): the robots are working out where people are,
+// and anyone in the room can see that they are.
+void Face::pin() {
+  const int x = watched_ ? 38 : 18, y = 16;
+  sprite_.fillSmoothCircle(x, y, 6, iris_);
+  sprite_.fillTriangle(x - 5, y + 3, x + 5, y + 3, x, y + 12, iris_);
+  sprite_.fillSmoothCircle(x, y, 2, bg());
+}
+
 void Face::draw(const Pose& p) {
   if (art_on_) {
     // Showing art: that, with the camera light and the timer over it as ever.
     art_.pushSprite(&sprite_, 0, 0);
     if (watched_) sprite_.fillSmoothCircle(18, 18, 5, rgb(0xe5, 0x48, 0x4d));
+    if (locating_) pin();
     if (countdown_.length()) timerPill();
     Screen::present(sprite_);
     return;
@@ -107,6 +117,7 @@ void Face::draw(const Pose& p) {
   if (p.voice) mic(p.t);
   // Its camera is being watched: a red light top left, as a webcam has, for as long as it is.
   if (watched_) sprite_.fillSmoothCircle(18, 18, 5, rgb(0xe5, 0x48, 0x4d));
+  if (locating_) pin();
   if (countdown_.length() && !p.card) timerPill();
   if (voiceNote_.length() && !p.card) voicePill();
   Screen::present(sprite_);

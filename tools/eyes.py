@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import robot as bot
+from locate import Locator
 from vision import link
 from vision.model import Model
 from vision.people import People
@@ -124,11 +125,28 @@ def wanted() -> bool:
     return True
 
 
+class Picture(bytes):
+    """A JPEG, and where the robot's head pointed as it was taken: (degrees right, whether it was still), or None
+    from firmware that doesn't say."""
+
+    head: tuple[float, bool] | None = None
+
+
+def head_of(line: bytes) -> tuple[float, bool] | None:
+    """"X-Head: 12.5 1" as (12.5, True)."""
+
+    try:
+        yaw, still = line.split(b":", 1)[1].split()[:2]
+        return float(yaw), still == b"1"
+    except (ValueError, IndexError):
+        return None
+
+
 def pictures(stream):
     """Each JPEG in the robot's stream (multipart, one part per picture)."""
 
     while True:
-        length = 0
+        length, head = 0, None
         while True:
             line = stream.readline()
             if not line:
@@ -139,22 +157,25 @@ def pictures(stream):
                     length = int(line.split(b":", 1)[1])
                 except ValueError:
                     length = 0
+            elif line.lower().startswith(b"x-head:"):
+                head = head_of(line)
             elif not line and length:
                 break
-        data = stream.read(length)
+        data = Picture(stream.read(length))
         if len(data) < length:
             return
+        data.head = head
         yield data
 
 
-def open_stream(where: dict, key: str):
+def open_stream(where: dict, key: str, tell=None):
     """The robot's pictures for KEY. The key goes to the robot through Flash, and is lost if the robot's line to
     Flash is down for that moment: told again before each try (the robot waits a few seconds for it)."""
 
     url = f"http://{where.get('address', '')}:{ROBOT_PORT}/track?k={key}"
     for attempt in range(TRIES):
         try:
-            signal_robot("track", on=True, key=key)
+            (tell or signal_robot)("track", on=True, key=key)
         except urllib.error.HTTPError as exc:
             raise OSError(f"Flash refused this face finder ({exc.code}): quit Flash and open it again"
                           if exc.code in (401, 403) else f"Flash said {exc.code}") from None
@@ -232,6 +253,12 @@ class SimCamera:
         self.server.server_close()
 
 
+def locating() -> bool:
+    """Whether the robots are working out where everybody is: they show it on their faces."""
+
+    return False
+
+
 def write_view(w: int, h: int, faces: list, names: list, owner: str) -> None:
     """Every face in view now, with who it is ("" for someone it doesn't know) and where: what an agent asking
     "who are you looking at?" is told."""
@@ -247,40 +274,53 @@ def write_view(w: int, h: int, faces: list, names: list, owner: str) -> None:
         pass  # only the agents' view of it: never worth stopping for
 
 
-def watch(finder, recognition: Recognition, where: dict) -> None:
-    """Follow one stream from the robot until it ends or the switch goes off."""
+def watch(finder, recognition, where: dict, tell=None, sighted=None, keep=None, every: float = 0) -> None:
+    """Follow one stream from the robot until it ends or the switch goes off. TELL: how signals reach it (to the
+    robot bot.robot() chose, without one). SIGHTED(faces, names, w, h, head) is told each picture's. For one of
+    several robots: until KEEP() is false, with a picture looked at EVERY so many seconds, and who is in front of it
+    not written as who the first robot sees."""
+
+    first = keep is None
+    tell = tell or signal_robot
 
     key = secrets.token_hex(12)
     say(f"Watching {where.get('device', 'Flash Bot')} for faces.")
     sent = asked = checked = clocked = time.monotonic()
-    viewed, last_view = 0.0, None
+    viewed, last_view, looked = 0.0, None, 0.0
     # A simulated robot has no camera server: its page posts this computer's camera here instead.
     sim = SimCamera() if where.get("sim") else None
     track = {"key": sim.key, "port": sim.port} if sim else {"key": key}
     try:
         if sim:
-            signal_robot("track", on=True, **track)
-        with contextlib.nullcontext() if sim else open_stream(where, key) as stream:
+            tell("track", on=True, **track)
+        with contextlib.nullcontext() if sim else open_stream(where, key, tell) as stream:
             for jpeg in (sim.pictures() if sim else pictures(stream)):
+                if every and time.monotonic() - looked < every:
+                    continue
+                looked = time.monotonic()
                 image = finder.decode(jpeg)
                 if image is None:
                     continue
                 h, w = image.shape[:2]
                 faces = finder.find(image)
                 names = recognition.see(faces)
+                if sighted is not None:
+                    sighted(faces, names, w, h, getattr(jpeg, "head", None))
                 now = time.monotonic()
                 shown = [(tuple(f.box), n) for f, n in zip(faces[:8], names[:8])]
-                if shown != last_view or now - viewed >= VIEW_EVERY:
+                if first and (shown != last_view or now - viewed >= VIEW_EVERY):
                     write_view(w, h, faces[:8], names[:8], recognition.people.owner)
                     viewed, last_view = now, shown
                 if faces or now - sent >= QUIET_SEND:
-                    signal_robot("faces", w=w, h=h, faces=[f.box for f in faces[:8]], names=names[:8],
+                    tell("faces", w=w, h=h, faces=[f.box for f in faces[:8]], names=names[:8],
                                  owner=recognition.people.owner)
                     sent = now
                 if now - asked >= KEEP_ASKING:
-                    signal_robot("track", on=True, **track)
+                    tell("track", on=True, where=locating(), **track)
                     asked = now
-                if now - clocked >= CLOCK_EVERY:
+                if keep is not None and not keep():
+                    break
+                if now - clocked >= CLOCK_EVERY and first:
                     send_clock()
                     clocked = now
                 if now - checked >= CHECK_SETTING:
@@ -289,14 +329,14 @@ def watch(finder, recognition: Recognition, where: dict) -> None:
                         break
     finally:
         try:
-            signal_robot("track", on=False)
+            tell("track", on=False)
         except (OSError, RuntimeError, urllib.error.URLError):
             pass
         if sim:
             sim.close()
 
 
-def start(folder: Path = FACES) -> Recognition:
+def start(folder: Path = FACES, also: dict | None = None) -> Recognition:
     """Who it knows and the page's requests, ready before OpenCV is (it can take a minute to install)."""
 
     recognition = Recognition(People(folder / "people.json"), Model(folder), folder / "state.json",
@@ -309,6 +349,7 @@ def start(folder: Path = FACES) -> Recognition:
         "face-owner": lambda d: recognition.set_owner(str(d.get("name", ""))),
         "face-people?": lambda d: recognition.publish(),
         "face-setup?": lambda d: recognition.setup(),
+        **(also or {}),
     }
     threading.Thread(target=link.listen, name="page", daemon=True,
                      args=(os.environ.get("FLASH_WEB_URL", ""), os.environ.get("FLASH_WEB_TOKEN", ""), handlers, say)
@@ -316,14 +357,35 @@ def start(folder: Path = FACES) -> Recognition:
     return recognition
 
 
+class Lazy:
+    """The locator's requests from the page, before it's ready (OpenCV can take a minute to install)."""
+
+    it: Locator | None = None
+
+    def handlers(self) -> dict:
+        def one(which: str):
+            return lambda d: self.it.handlers()[which](d) if self.it else None
+
+        return {which: one(which) for which in ("where-look", "where-line-up", "where-agree")}
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    recognition = start()
+    located = Lazy()
+    recognition = start(also=located.handlers())
     cv2 = opencv()
     recognition.cv2 = cv2
     from vision.finder import Finder
 
     finder = Finder(cv2, DETECTOR)
+    # Several robots working out where everybody is (locate.py): each followed with a finder of its own.
+    locator = Locator(recognition, FACES, lambda where, names, tell, keep, every: watch(
+        Finder(cv2, DETECTOR), names, where, tell,
+        lambda *seen: locator.sighted(str(where.get("id") or ""), *seen), keep, every), say)
+    located.it = locator
+    global locating
+    locating = lambda: locator.plan.on  # noqa: E731
+    locator.start()
     say("Ready to find faces.")
     misses, told = 0, 0.0
     while True:
@@ -335,7 +397,10 @@ def main() -> None:
             time.sleep(CHECK_SETTING)
             continue
         try:
-            watch(finder, recognition, bot.robot())
+            chosen = bot.robot()
+            here = str(chosen.get("id") or "")
+            locator.follows(here)
+            watch(finder, recognition, chosen, sighted=lambda *seen: locator.sighted(here, *seen))
         except RuntimeError as exc:  # no robot paired, or not on
             say(str(exc))
             time.sleep(10)

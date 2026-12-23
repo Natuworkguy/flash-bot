@@ -88,12 +88,15 @@ void streamTask(void* arg) {
   uint32_t seq = 0;
   s->who->streaming = true;
   while (jpeg && client.connected() && s->who->on && s->who->key == s->key) {
-    size_t n = Camera::latest(jpeg, 48 * 1024, seq);
+    float yaw = 0;
+    bool still = false;
+    size_t n = Camera::latest(jpeg, 48 * 1024, seq, &yaw, &still);
     if (!n) {
       delay(15);
       continue;
     }
-    client.printf("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", (unsigned)n);
+    client.printf("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\nX-Head: %.1f %d\r\n\r\n", (unsigned)n,
+                  yaw, still ? 1 : 0);
     if (client.write(jpeg, n) != n) break;
     client.print("\r\n");
   }

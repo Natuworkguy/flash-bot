@@ -117,6 +117,13 @@ void box(camera_fb_t* fb) {
   if (boxX0 >= 0) outline(fb, boxX0, boxY0, boxX1, boxY1);
 }
 
+// Where the head points, and when it last moved. A picture is up to a fifth of a second old when it gets here, and
+// the servos lag what they are told a little: still means still for longer than both.
+volatile float headYaw = 0, jpegYaw = 0;
+volatile uint32_t headMovedAt = 0;
+volatile bool jpegStill = false;
+constexpr uint32_t HEAD_SETTLES_MS = 450;
+
 void shareFrame(camera_fb_t* fb) {
   if (boxesOn) box(fb);
   uint8_t* out = nullptr;
@@ -125,6 +132,8 @@ void shareFrame(camera_fb_t* fb) {
   if (len <= JPEG_ROOM && xSemaphoreTake(jpegLock, pdMS_TO_TICKS(50)) == pdTRUE) {
     memcpy(jpegBuf, out, len);
     jpegLen = len;
+    jpegYaw = headYaw;
+    jpegStill = millis() - headMovedAt > HEAD_SETTLES_MS;
     jpegSeq++;
     xSemaphoreGive(jpegLock);
   }
@@ -560,13 +569,21 @@ const char* finder() {
 }
 float fps() { return rate; }
 
-size_t latest(uint8_t* out, size_t room, uint32_t& seq) {
+void headAt(float yaw) {
+  if (fabsf(yaw - headYaw) < 0.3f) return;
+  headYaw = yaw;
+  headMovedAt = millis();
+}
+
+size_t latest(uint8_t* out, size_t room, uint32_t& seq, float* yaw, bool* still) {
   if (!jpegLock || xSemaphoreTake(jpegLock, pdMS_TO_TICKS(100)) != pdTRUE) return 0;
   size_t n = 0;
   if (jpegLen && jpegSeq != seq && jpegLen <= room) {
     memcpy(out, jpegBuf, jpegLen);
     n = jpegLen;
     seq = jpegSeq;
+    if (yaw) *yaw = jpegYaw;
+    if (still) *still = jpegStill;
   }
   xSemaphoreGive(jpegLock);
   return n;

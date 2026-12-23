@@ -92,11 +92,12 @@ class FakeFlash:
 
 class FakeRobot:
     """The robot's camera server: /track?k=KEY streams FRAMES (JPEGs) as multipart, once Flash has passed it the
-    key (REFUSALS: how many times it says 403 first, as when the key hasn't reached it)."""
+    key (REFUSALS: how many times it says 403 first, as when the key hasn't reached it). HEAD: where its head points,
+    said with each picture ("12.5 1": degrees right, and still)."""
 
-    def __init__(self, serve, frames, refusals=0, repeat=1, pace=0.0):
+    def __init__(self, serve, frames, refusals=0, repeat=1, pace=0.0, head=""):
         self.frames, self.refusals, self.repeat, self.pace = frames, refusals, repeat, pace
-        self.asked = 0
+        self.asked, self.head = 0, head
         robot = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -115,7 +116,8 @@ class FakeRobot:
                 self.end_headers()
                 for _ in range(robot.repeat):
                     for jpg in robot.frames:
-                        self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpg)
+                        self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n"
+                                         % (len(jpg), b"X-Head: %s\r\n" % robot.head.encode() if robot.head else b"")
                                          + jpg + b"\r\n")
                         if robot.pace:
                             time.sleep(robot.pace)

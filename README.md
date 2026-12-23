@@ -86,6 +86,27 @@ what they can open. Only its owner can change it (faces, cards and their scripts
 webcam), and only someone talking to it, or its owner, can see through its camera. To let people have it make
 faces, set timers or show pixel art, its owner picks who may use `bot` in Flash's Settings, People.
 
+## Several robots: where everybody is
+
+Two or more robots in a room can work out where people are, together. On the **Flash Bot** page, under **Where
+everybody is**: turn it on, add each robot to the plan of the room and drag it to where it stands, name a few places
+(Kitchen, Sam's desk), then press **Line them up**, click where you'll stand, and stand there facing them: they look
+round, find your face, and learn which way each of them faces. Then ask Flash "where is everybody?", or watch the plan.
+
+- **How.** Each robot's camera tells which way a face is (to a few degrees) and, from its size, roughly how far. Where
+  two robots' directions cross is where the person is. Its microphones and radios
+  aren't used for this.
+- **How well.** In simulation, two robots seeing someone from different sides place them to about 20 cm, 35 cm nine
+  times in ten; one alone is off by 15 cm to half a metre or more, the further the worse. Not measured in a real room
+  yet. A robot moved, or turned, after lining up is off by as much: line them up again.
+- **What it can't see.** A face turned away, further than about 3 to 4 metres, in the dark, or behind something. Not
+  seen doesn't mean not there: it says when each person was last seen. Robots look one way at a time, so they look
+  round when asked (and, if you choose, every so often).
+- **Who.** It names only people whose faces it knows and who are ticked there once they agreed; anyone else is
+  "someone". Only this Flash's owner can ask Flash, typing or in voice mode on their own screen: a robot won't
+  say it aloud, since anyone in the room could ask one. The plan is seen by the owner and admins. The last place of
+  each person is kept for 15 minutes, on this computer alone. A small pin on each robot's face shows it is on.
+
 ## Teach it a new behavior, in C
 
 What the robot does by itself can be added to with a C file: how it answers a stroke, someone it knows coming into

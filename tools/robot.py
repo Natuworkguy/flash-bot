@@ -599,16 +599,48 @@ def allowed() -> str:
             "Don't use it now; say so if it matters. (They can change this on the Flash Bot page.)")
 
 
+# What someone who isn't its owner may have it do, on a Flash shared by a team. The rest changes the robot, the faces
+# and cards it knows, or runs on its owner's computer.
+FOR_ANYONE = {"look", "see", "emote", "emotes", "show", "clear_face", "home", "timer", "alarm", "focus",
+              "cancel_timers", "lights"}
+FOR_MEMBERS = FOR_ANYONE | {"announce", "remote", "wake_up"}
+
+
+def not_theirs(action: str, args: dict) -> str:
+    """Why whoever this turn is for may not do ACTION, or "": its owner may do everything. On a Flash shared by a
+    team, the others get what a robot in the room is for, and its camera only while they are at it."""
+
+    role = os.environ.get("FLASH_TURN_ROLE", "owner")
+    if role == "owner":
+        return ""
+    if action not in (FOR_ANYONE if role == "visitor" else FOR_MEMBERS):
+        return "Only the robot's owner can do that."
+    if action == "show" and args.get("image"):
+        return "Only the robot's owner can put a picture file on it. Pixel art is fine."
+    return ""
+
+
+def at_it(where: dict) -> bool:
+    """Whether this turn may see through the robot WHERE: its owner's always, anyone else's only from that robot."""
+
+    return os.environ.get("FLASH_TURN_ROLE", "owner") == "owner" or (
+        bool(where.get("id")) and where.get("id") == os.environ.get("FLASH_TURN_DEVICE", ""))
+
+
 def main() -> None:
     args = json.load(sys.stdin)
     action = str(args.get("action") or "see")
-    refused = allowed()
+    refused = allowed() or not_theirs(action, args)
     if refused:
         print("Error: " + refused)
         sys.exit(1)
     try:
         # Waking it, and updating it, find it even in deep sleep (not heard from lately).
         where = robot(str(args.get("robot") or ""), asleep=action in ("wake_up", "update_firmware"))
+        if (action == "see" or (action == "look" and args.get("see", True))) and not at_it(where):
+            if action == "see":
+                raise RuntimeError("Only someone talking to that robot, or its owner, can see through its camera.")
+            args["see"] = False
         if action == "wake_up":
             api("device-wake", str(where.get("id") or where.get("device") or ""))
             print(f"Asked {where.get('device', 'the robot')} to wake. Awake, it wakes at once; in deep sleep it checks "

@@ -178,3 +178,53 @@ def test_announce_on_one_robot_keeps_to_it(tool):
     tool.TARGET = "kitchen"
     assert tool.announce("Timer's done", everywhere=False, here={"device": "Kitchen"}) == "Announced on Kitchen: \"Timer's done\""
     assert tool.TARGET == "kitchen"
+
+
+# --- One robot for an office --------------------------------------------------------------------
+
+
+def run(tool, monkeypatch, capsys, args, role=None, device=""):
+    import io
+    import sys
+
+    for name, value in (("FLASH_TURN_ROLE", role), ("FLASH_TURN_DEVICE", device)):
+        monkeypatch.setenv(name, value) if value is not None else monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("FLASH_SETTING_PREFS", raising=False)
+    monkeypatch.setattr(tool, "robot", lambda *a, **k: {"id": "door", "device": "Door"})
+    monkeypatch.setattr(tool, "see", lambda where: {"text": "a picture", "images": ["x"]})
+    monkeypatch.setattr(tool.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(args)))
+    try:
+        tool.main()
+    except SystemExit:
+        pass
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("role", ["visitor", "member", "admin"])
+@pytest.mark.parametrize("args", [
+    {"action": "card_script", "card": "a", "script": "x.sh", "code": "cat ~/secrets"},
+    {"action": "cards"}, {"action": "forget_face", "name": "Nathan"}, {"action": "remember_face", "name": "Eve"},
+    {"action": "set_owner"}, {"action": "who"}, {"action": "update_firmware"}, {"action": "deep_sleep"},
+    {"action": "webcam"}, {"action": "night_camera", "mode": "on"}, {"action": "make_emote", "emote": "x"},
+    {"action": "forget_emote", "emote": "x"}, {"action": "show", "image": "/home/owner/contract.png"},
+    {"action": "something_new"}])
+def test_what_is_its_owners_is_refused_to_the_rest_of_the_team(tool, monkeypatch, capsys, role, args):
+    said = run(tool, monkeypatch, capsys, args, role, "door")
+    assert said.startswith("Error: Only the robot's owner"), said
+    assert not tool.flash.signals
+
+
+def test_its_camera_is_for_whoever_is_at_it(tool, monkeypatch, capsys):
+    assert "a picture" in run(tool, monkeypatch, capsys, {"action": "see"}, "member", "door")
+    for device in ("", "kitchen"):
+        assert "a picture" not in run(tool, monkeypatch, capsys, {"action": "see"}, "member", device)
+        assert "a picture" not in run(tool, monkeypatch, capsys, {"action": "look"}, "admin", device)
+    assert "a picture" in run(tool, monkeypatch, capsys, {"action": "see"}, "owner")
+    assert "a picture" in run(tool, monkeypatch, capsys, {"action": "see"})  # a Flash from before roles
+
+
+def test_a_visitor_gets_its_faces_but_not_the_intercom(tool, monkeypatch, capsys):
+    assert "It's happy" in run(tool, monkeypatch, capsys, {"action": "emote", "emote": "happy"}, "visitor", "door")
+    assert "Only the robot's owner" in run(tool, monkeypatch, capsys, {"action": "announce", "text": "hi"}, "visitor", "door")
+    assert "Announced" in run(tool, monkeypatch, capsys, {"action": "announce", "text": "hi", "robot": "Door"}, "member", "door")

@@ -79,6 +79,13 @@ picture is scaled up smoothly to 1280 x 960. Ask again to turn it off.
 
 How it behaves, mood by mood: [docs/behavior.md](docs/behavior.md).
 
+## In an office
+
+On a Flash shared by a team, the robot is everyone's: Flash tells people apart by their voice and gives each
+what they can open. Only its owner can change it (faces, cards and their scripts, firmware, deep sleep,
+webcam), and only someone talking to it, or its owner, can see through its camera. To let people have it make
+faces, set timers or show pixel art, its owner picks who may use `bot` in Flash's Settings, People.
+
 ## Hardware notes
 
 Built for the StackChan kit (CoreS3, ESP32-S3, 16 MB flash, 8 MB PSRAM,

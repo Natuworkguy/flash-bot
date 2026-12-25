@@ -1,7 +1,7 @@
 {
   "name": "bot",
   "description": "Flash Bot: Flash in a little desk robot (M5Stack StackChan). It wakes to your wake word, looks at you, and looks up to show you what Flash is doing. Try it in the simulator before the robot arrives.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "icon": "icon.svg",
   "network": true,
   "ui": {

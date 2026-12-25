@@ -20,10 +20,13 @@ void receive(WiFiClient& client, const String& request, size_t length);
 // Receiving now (the screen shows how far), and done: restart into it.
 bool active();
 bool finished();
+// New firmware on its way, still on the computer or coming in, whether or not its screen is put away.
+bool coming();
 // How the computer is getting it ready (its installer's "firmware-progress": working, done or failed,
 // what it is doing, and how far when it knows, else -1). The screen shows it until the firmware comes.
 void progress(const String& state, const String& step, int percent);
-// Tapped: put away (it comes back when the firmware starts coming).
+// Tapped: put away, whatever the computer says next (it comes back when the firmware starts coming, or if the
+// computer couldn't get it ready).
 void hide();
 // Asked from its own Update tile: shown at once, and if the computer says nothing, says so.
 void asked();

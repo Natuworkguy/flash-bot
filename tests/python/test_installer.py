@@ -218,7 +218,7 @@ def test_a_cable_install_updates_the_extension_first_too(monkeypatch, tmp_path, 
     monkeypatch.setattr(installer, "install_wifi", lambda: sent.append(True))
     monkeypatch.setattr(installer.bot, "api", lambda *a, **k: asked.append(a) or {"status": status})
     installer.update_everything("cable")
-    assert asked[0][:2] == ("extension-self-update", "bot")
+    assert ("extension-self-update", "bot") in [a[:2] for a in asked]
     assert bool(cabled) == firmware_now and not sent
     # Updated: the restarted helper goes on with the cable, not Wi-Fi.
     assert installer.pending() == ("cable" if status == "updated" else "")

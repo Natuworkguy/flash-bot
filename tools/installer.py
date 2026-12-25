@@ -34,6 +34,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
 
@@ -54,6 +55,8 @@ SETTLE = 20             # seconds after a robot wakes before it hears Flash agai
 CABLE_ONCE = (" If it keeps failing, use Install with a cable once: firmware from then on downloads its updates "
               "from Flash.")
 STALL = 60              # seconds a download may make no progress before it counts as stopped
+BEAT = 8                # seconds between words to the robot while it's worked on (it gives up after 20 with none)
+BUILD_QUIET = 10 * 60   # seconds PlatformIO may say nothing at all: its downloads wait forever on a dead connection
 POLL = 1.0
 CHUNK = 16 * 1024
 pause = time.sleep      # waiting (tests wait less)
@@ -71,14 +74,52 @@ STEPS = [
 ]
 
 
-def tell(state: str, step: str = "", line: str = "", percent: int = -1, *, topic: str = "firmware-progress") -> None:
-    """How the install is going, to the Flash Bot page."""
+# What the page and the robot were told last, and when: said again while a quiet stretch lasts.
+told: dict = {"state": "", "step": "", "percent": -1, "at": 0.0}
 
+
+def tell(state: str, step: str = "", line: str = "", percent: int = -1, *, topic: str = "firmware-progress") -> None:
+    """How the install is going, to the Flash Bot page and the robot's screen."""
+
+    if topic == "firmware-progress":
+        told.update(state=state, step=step, percent=percent, at=time.monotonic())
     try:
         bot.signal(topic, state=state, step=step, line=line[-2000:], percent=percent)
     except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
         # In its log, for the page to find when it hears nothing.
         print(time.strftime("%H:%M:%S"), f"Couldn't tell the Flash Bot page how it's going ({exc}).", flush=True)
+
+
+@contextmanager
+def at_it(robot_waits: bool = True):
+    """While this lasts, the page and the robot hear every BEAT seconds that the computer is still at it, however
+    long PlatformIO says nothing (a library downloading, say). ROBOT_WAITS: updating over Wi-Fi, so a robot whose
+    firmware can't hear firmware-progress is kept waiting too, by being asked again (newer ones pass that over)."""
+
+    over = threading.Event()
+
+    def beat() -> None:
+        while not over.is_set():
+            if robot_waits:
+                with suppress(OSError, RuntimeError, ValueError):
+                    bot.signal("firmware-asked", still=True)
+            if told["state"] == "working" and time.monotonic() - told["at"] >= BEAT:
+                tell("working", told["step"], "", told["percent"])
+            over.wait(BEAT)
+
+    beating = threading.Thread(target=beat, daemon=True)
+    beating.start()
+    try:
+        yield
+    finally:
+        over.set()
+        beating.join(timeout=15)
+
+
+def choose() -> dict:
+    """The robot this is for: from here on only its screen (and the page) hears how it goes, not every robot's."""
+
+    return bot.robot(device=which, asleep=True)
 
 
 def platformio(report=None) -> list[str]:
@@ -123,7 +164,82 @@ def first_error(lines: list[str]) -> str:
     return f"The firmware didn't build: {found}" if found else "The build stopped. The last of what it said is below."
 
 
+class Quiet(RuntimeError):
+    """PlatformIO said nothing for BUILD_QUIET seconds, and was stopped."""
+
+
+def stop(process: subprocess.Popen) -> None:
+    """PROCESS and all it started, ended now."""
+
+    with suppress(OSError):
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],  # nosec B603 B607 -- Windows' own
+                           capture_output=True, check=False)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    with suppress(OSError):
+        process.kill()
+
+
+# "Downloading 0% 10% 20%": PlatformIO's downloads, all on one line, so how far shows before the line ends.
+FAR = re.compile(r"^(?:Downloading|Unpacking)\b.*?(\d+)%$")
+
+
+def said_by(process: subprocess.Popen):
+    """What PROCESS says, as it comes: (line, None) for each whole line, and ("", percent) as a download gets on.
+    Raises Quiet when it says nothing at all for BUILD_QUIET seconds."""
+
+    heard, over, stuck = [time.monotonic()], threading.Event(), threading.Event()
+
+    def watch() -> None:
+        while not over.wait(min(5.0, BUILD_QUIET / 4)):
+            if time.monotonic() - heard[0] > BUILD_QUIET:
+                stuck.set()
+                stop(process)
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
+    line, last = "", ""
+    try:
+        while True:
+            char = process.stdout.read(1)
+            heard[0] = time.monotonic()
+            if stuck.is_set():
+                process.wait()
+                raise Quiet(line.strip() or last)
+            if char and char != "\n":
+                line += char
+                far = FAR.match(line) if char == "%" else None
+                if far:
+                    yield "", int(far.group(1))
+                continue
+            if line.strip():
+                last = line.strip()
+                yield last, None
+            line = ""
+            if not char:
+                return
+    finally:
+        over.set()
+
+
 def build(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]]:
+    """PlatformIO on the firmware, as in once(): started over a single time if it goes quiet for good, as it does when
+    a download's connection dies (what it already has is kept)."""
+
+    try:
+        return once(pio, upload, port)
+    except Quiet:
+        tell("working", "It stopped answering. Starting it once more")
+    try:
+        return once(pio, upload, port)
+    except Quiet as exc:
+        doing = f" The last it said: {exc}" if str(exc) else ""
+        raise RuntimeError("Getting or building the firmware stopped answering, twice. Check this computer's "
+                           f"internet, then try again.{doing}") from None
+
+
+def once(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]]:
     """PlatformIO on the firmware: built (and with UPLOAD, written over USB to PORT), saying how it goes.
     (ok, last lines)."""
 
@@ -131,14 +247,15 @@ def build(pio: list[str], upload: bool, port: str = "") -> tuple[bool, list[str]
         [*pio, "run", *(["-t", "upload"] if upload else []), *(["--upload-port", port] if port else []),
          "-d", str(FIRMWARE)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-        errors="replace", env={**os.environ, "PLATFORMIO_NO_ANSI": "1", "PYTHONUNBUFFERED": "1"})
+        errors="replace", env={**os.environ, "PLATFORMIO_NO_ANSI": "1", "PYTHONUNBUFFERED": "1"},
+        start_new_session=os.name != "nt")  # so stop() ends its compilers and downloads with it
     step, said = "Building the firmware", 0.0
     tail: list[str] = []
     errors: list[str] = []
     left_out.clear()
-    for raw in process.stdout:
-        line = raw.strip()
-        if not line:
+    for line, percent in said_by(process):
+        if percent is not None:
+            tell("working", step, "", percent)
             continue
         if line.startswith(LEFT_OUT):
             left_out.append(line[len(LEFT_OUT):])
@@ -341,23 +458,26 @@ def install_wifi() -> None:
         if not (FIRMWARE / "platformio.ini").exists():
             tell("failed", "The firmware isn't in this copy of Flash Bot", "Update the Flash Bot extension.")
             return
+        where = choose()   # before the build: no robot, no point building
         tell("working", "Getting ready")
-        where = bot.robot(device=which, asleep=True)   # before the build: no robot, no point building
         # Woken for it (in deep sleep it checks in every few minutes), while it builds.
         asked = time.time()
         try:
             bot.api("device-wake", str(where.get("id") or where.get("device") or ""), why="update")
         except (OSError, ValueError, RuntimeError, urllib.error.URLError):
             pass  # a Flash from before this: the robot must be awake
-        ok, tail = build(platformio(), upload=False)
-        if not ok or not BUILT.exists():
+        with at_it():
+            ok, tail = build(platformio(), upload=False)
+            ok = ok and BUILT.exists()
+            if ok:
+                tell("working", "Built. Telling the robot to download it", "", -1)
+                if not pull(where, asked):
+                    tell("working", "The robot's firmware doesn't download updates itself: sending it straight to the "
+                                    "robot instead")
+                    send(BUILT.read_bytes(), where)
+        if not ok:
             tell("failed", first_error(tail), "\n".join(tail))
             return
-        tell("working", "Built. Telling the robot to download it", "", -1)
-        if not pull(where, asked):
-            tell("working", "The robot's firmware doesn't download updates itself: sending it straight to the "
-                            "robot instead")
-            send(BUILT.read_bytes(), where)
         tell("done", "Updated. The robot is restarting into it." + without(), "\n".join(left_out))
     except (OSError, RuntimeError, subprocess.SubprocessError, urllib.error.URLError) as exc:
         tell("failed", str(exc))
@@ -378,9 +498,12 @@ def update_everything(how: str = "wifi") -> None:
 
     job = install if how == "cable" else install_wifi
     rest = "Installing the firmware it has" if how == "cable" else "Sending the firmware it has"
+    with suppress(OSError, RuntimeError, ValueError):
+        choose()
     tell("working", "Getting the newest Flash Bot")
     try:
-        said = bot.api("extension-self-update", "bot", wait=300)  # fetching it can take a while
+        with at_it(how == "wifi"):
+            said = bot.api("extension-self-update", "bot", wait=300)  # fetching it can take a while
     except urllib.error.HTTPError as exc:
         # Flash said no: its reason (no source to pull from), or a Flash from before extensions updated.
         try:
@@ -435,11 +558,12 @@ def install() -> None:
             tell("failed", "The firmware isn't in this copy of Flash Bot", "Update the Flash Bot extension.")
             return
         tell("working", "Getting ready")
-        pio = platformio()
-        # Only the robot's own port: left to itself, the upload takes the first serial port it finds,
-        # which can be a game controller or another board.
-        tell("working", "Finding the robot")
-        ok, tail = build(pio, upload=True, port=usb_port(pio))
+        with at_it(robot_waits=False):
+            pio = platformio()
+            # Only the robot's own port: left to itself, the upload takes the first serial port it finds,
+            # which can be a game controller or another board.
+            tell("working", "Finding the robot")
+            ok, tail = build(pio, upload=True, port=usb_port(pio))
         if ok:
             tell("done", "Installed. The robot is restarting." + without(), "\n".join(left_out))
         else:

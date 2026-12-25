@@ -10,7 +10,9 @@
 struct Event {
   char type[20];    // busy, notify, ask, ping, assistant, chats, extension-setting
   char chat[16];
-  char id[16];      // extension-setting: which setting (its value is in text); extension-signal: which signal
+  // extension-setting: which setting (its value is in text); extension-signal: which signal. Room for the longest
+  // Flash sends (40 letters): one cut short matches nothing, and is never heard.
+  char id[44];
   bool busy;
   String title;
   String text;

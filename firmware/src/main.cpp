@@ -207,7 +207,7 @@ static volatile bool wakeByWord = true, wakeByTap = false;
 
 // The last signal it had from Flash (the pad, the robot tool): which, and when (millis), for the
 // Flash Bot page, so a move that did nothing shows whether it got here at all.
-static char lastSignal[16] = "";
+static char lastSignal[sizeof(Event::id)] = "";
 // Where its servos say they are, asked every few seconds; -1 when one doesn't answer.
 static volatile int yawAt = -2, pitchAt = -2;  // -2: not asked yet
 static uint32_t lastSignalAt = 0;
@@ -1323,7 +1323,11 @@ static void onEvent(const Event& e) {
       return;
     }
     if (!strcmp(e.id, "firmware-asked")) {
-      Ota::asked();  // Update over Wi-Fi on the Flash Bot page: shown at once, until the computer says more
+      // Update over Wi-Fi on the Flash Bot page: shown at once, until the computer says more. With "still", the
+      // computer's reminder that it is at it, for firmware that can't hear firmware-progress: nothing new here.
+      JsonDocument data;
+      deserializeJson(data, e.text);
+      if (!(data["still"] | false)) Ota::asked();
       return;
     }
     if (!strcmp(e.id, "firmware-progress")) {
@@ -1708,6 +1712,8 @@ void setup() {
 // Deep sleep: says so, puts everything it can out, and sleeps until its screen is touched (or, with
 // WAKE_IN seconds, then too). Waking is a fresh start, as after a restart.
 static void goDeep(const char* why, long wakeIn, float t) {
+  // New firmware is on its way: it stays up for it (unless its battery ran out).
+  if (wakeIn != -2 && Ota::coming()) return;
   // Someone asked for it to wake just now (an update on its way): it stays up. A wake asked long ago,
   // while it was awake anyway, is let go.
   bool checks = wakeIn != -2 && checkMinutes > 0;

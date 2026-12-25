@@ -31,6 +31,8 @@ Pick its **eye colour** there too; the robot uses the same one.
    install sets up PlatformIO and downloads the ESP32 build tools. Every
    install and **Update over Wi-Fi** brings this extension up to date from its
    repo first, so the robot always gets the newest firmware.
+   While this computer downloads and builds it, the robot keeps waiting and
+   shows how it's going; a download that stops answering is started again.
 2. On first start it shows "Set me up" and makes a Wi-Fi called
    **Flash Bot**. Join it from your phone (the setup page opens itself).
 3. Pick your Wi-Fi, and type Flash's address and the code shown under

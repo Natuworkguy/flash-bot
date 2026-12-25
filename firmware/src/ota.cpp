@@ -22,11 +22,18 @@ volatile bool receiving = false, done = false;
 volatile uint32_t failedAt = 0;
 char problem[64] = "";
 
+// Now, for keeping: never 0 (which means not at all), and never ahead of the clock, which would read as long ago.
+uint32_t stamp() {
+  uint32_t now = millis();
+  return now ? now : 1;
+}
+
 // The computer building it, before any of it comes.
 String prepStep;
 int prepPercent = -1;
 volatile uint32_t prepAt = 0, prepFailedAt = 0;
 volatile bool prepAsked = false;          // only asked so far: the computer hasn't said a word
+volatile bool prepHidden = false;         // tapped away: this one stays off its screen
 constexpr uint32_t PREP_QUIET = 300000;  // ms without a word from the computer, and it is put away
 constexpr uint32_t ASK_QUIET = 20000;    // ms for the computer to start, once asked
 
@@ -36,10 +43,13 @@ bool preparing() {
     prepAt = 0;
     prepAsked = false;
     prepStep = "The computer didn't answer. Is Flash open with Flash Bot's helper running?";
-    prepFailedAt = millis() | 1;
+    prepFailedAt = stamp();
     return false;
   }
-  return millis() - prepAt < PREP_QUIET;
+  if (millis() - prepAt < PREP_QUIET) return true;
+  prepAt = 0;
+  prepHidden = false;
+  return false;
 }
 bool prepFailed() { return prepFailedAt && millis() - prepFailedAt < 8000; }
 
@@ -232,7 +242,10 @@ void pull(const String& path, const String& k) {
   xTaskCreatePinnedToCore(pullTask, "ota-pull", 8192, nullptr, 1, nullptr, 1);
 }
 
-bool active() { return receiving || (failedAt && millis() - failedAt < 6000) || preparing() || prepFailed(); }
+bool active() {
+  return receiving || (failedAt && millis() - failedAt < 6000) || (preparing() && !prepHidden) || prepFailed();
+}
+bool coming() { return receiving || done || preparing(); }
 
 void progress(const String& state, const String& step, int percent) {
   portENTER_CRITICAL(&lock);
@@ -243,23 +256,25 @@ void progress(const String& state, const String& step, int percent) {
   if (state == "working") {
     prepStep = step;
     prepPercent = percent;
-    prepAt = millis() | 1;
+    prepAt = stamp();
     prepFailedAt = 0;
   } else {
     prepAt = 0;
+    prepHidden = false;
     if (state == "failed") {
       prepStep = step;
-      prepFailedAt = millis() | 1;
+      prepFailedAt = stamp();
     }
   }
 }
 
 void hide() {
-  prepAt = prepFailedAt = 0;
-  prepAsked = false;
+  if (preparing()) prepHidden = true;
+  prepFailedAt = 0;
 }
 
 void asked() {
+  prepHidden = false;
   progress("working", "Asking the computer", -1);
   prepAsked = true;
 }

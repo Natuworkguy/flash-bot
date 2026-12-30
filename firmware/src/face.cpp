@@ -96,19 +96,46 @@ void Face::draw(const Pose& p) {
     Screen::present(sprite_);
     return;
   }
-  sprite_.fillScreen(bg());
+  if (drew(Layer::Whole)) {
+    // A behavior's whole screen: its own, with only what must be seen over it (a card, the camera's light, a timer).
+    if (p.card) card(*p.card, p);
+    if (watched_) sprite_.fillSmoothCircle(18, 18, 5, rgb(0xe5, 0x48, 0x4d));
+    if (locating_) pin();
+    if (countdown_.length() && !p.card) timerPill();
+    Screen::present(sprite_);
+    return;
+  }
+  sprite_.fillScreen(behind());
+  drew(Layer::Behind);
   float lift = p.card ? -30 * easeOut(p.cardAge / .32f) : 0;
   float breathe = p.state == State::Sleep ? sinf(p.t * 1.1f) * 2.5f : sinf(p.t * 1.6f) * 1;
+  if (style_ && style_->still) breathe = 0;
   int cy = 104 + lift + breathe;
   // The eyes glide to where they look, never jump: the camera's guess wobbles a little each picture.
   static float lookX = 0, lookY = 0;
   lookX += (p.gazeX - lookX) * 0.18f;
   lookY += (p.gazeY - lookY) * 0.18f;
   float gx = lookX * 10, gy = lookY * 9;
-  eye(160 - 42, cy + 8, p, gx, gy);
-  eye(160 + 42, cy + 8, p, gx, gy);
-  if (p.state == State::Listening) listening(160, cy + 50, p);
-  else mouth(160, cy + 50, p);
+  if (!drew(Layer::Instead)) {
+    int cx = 160, ey = cy + 8, my = cy + 50;
+    float half = 42;
+    if (style_) {
+      cx += style_->x, ey += style_->y, my += style_->y + style_->mouthDown + (style_->height - 60) * 0.35f;
+      half = style_->apart / 2;
+      gx *= style_->reach, gy *= style_->reach;
+      if (style_->cheeks > 0)
+        for (int side = -1; side <= 1; side += 2)
+          sprite_.fillEllipse(cx + side * (half + 24), my - 6, 7 + 11 * style_->cheeks, 4 + 6 * style_->cheeks, style_->cheekColour);
+    }
+    if (!style_ || !style_->hideEyes) {
+      eye(cx - half, ey, p, gx, gy, -1);
+      eye(cx + half, ey, p, gx, gy, 1);
+    }
+    if (!style_ || !style_->hideMouth) {
+      if (p.state == State::Listening && p.mouth == Mouth::Listen) listening(cx, my, p);
+      else mouth(cx, my, p);
+    }
+  }
   if (p.state == State::Sleep) zzz(p.t);
   if (p.state == State::Thinking) dots(p.t, cy);
   if (p.state == State::Listening) ring(p.t, cy);
@@ -120,17 +147,28 @@ void Face::draw(const Pose& p) {
   if (locating_) pin();
   if (countdown_.length() && !p.card) timerPill();
   if (voiceNote_.length() && !p.card) voicePill();
+  drew(Layer::Over);
   Screen::present(sprite_);
 }
 
+uint16_t Face::behind() const { return style_ ? style_->background : bg(); }
+
 // Two upright pills in its eye colour, solid, no pupils: the whole eye moves as it looks,
 // and squashes to blink.
-void Face::eye(int x, int y, const Pose& p, float gx, float gy) {
+void Face::eye(int x, int y, const Pose& p, float gx, float gy, int side) {
+  const uint16_t iris_ = style_ ? (side < 0 ? style_->left : style_->right) : this->iris_;
+  if (style_ && style_->brow > 0)
+    brow(x + gx, y + gy - style_->height / 2 - style_->brow * .6f, side, p.eyes == Eyes::Sad, p.eyes == Eyes::Angry);
+  if (eyeArt_[side > 0] && p.eyes != Eyes::Closed) {
+    float squash = p.eyes == Eyes::Blink ? .12f : p.eyes == Eyes::Sleepy ? .5f : 1, size = p.eyes == Eyes::Wide ? 1.1f : 1;
+    if (p.eyes == Eyes::Wink && side > 0) squash = .12f;
+    eyeArt_[side > 0]->pushRotateZoom(&sprite_, x + gx * 1.6f, y + gy * 1.3f, 0, eyeScale_ * size, eyeScale_ * size * squash, eyeNothing_);
+    return;
+  }
   if (p.eyes == Eyes::Closed) {
     arc(sprite_, x, y - 2, 11, 0.22f * PI, 0.78f * PI, 5, iris_);
     return;
   }
-  int side = x < FACE_W / 2 ? -1 : 1;
   if (p.eyes == Eyes::Happy || (p.eyes == Eyes::Wink && side > 0)) {
     arc(sprite_, x, y + 10, 12, 1.22f * PI, 1.78f * PI, 5, iris_);
     return;
@@ -159,6 +197,17 @@ void Face::eye(int x, int y, const Pose& p, float gx, float gy) {
   }
   bool wide = p.eyes == Eyes::Wide, sleepy = p.eyes == Eyes::Sleepy, blink = p.eyes == Eyes::Blink;
   float squash = blink ? .12f : sleepy ? .45f : 1;
+  if (style_) {
+    float ex = x + gx * 1.6f, ey = y + gy * 1.3f + (sleepy ? 10 : 0), size = wide ? 1.08f : 1;
+    float hw = style_->width / 2 * size, hh = style_->height / 2 * size, corner = min(hw, hh) * constrain(style_->round, 0.0f, 1.0f);
+    float lean = style_->tilt * PI / 180 * -side;
+    box(ex, ey, hw, max(2.0f, hh * squash), min(corner, hh * squash), lean, iris_);
+    if (style_->pupil > 0 && !blink) {
+      float r = min(hw, hh * squash) * constrain(style_->pupil, 0.0f, 1.0f);
+      sprite_.fillSmoothCircle(ex + gx / 10 * max(0.0f, hw - r) * .8f, ey + gy / 9 * max(0.0f, hh * squash - r) * .6f, r, style_->pupilColour);
+    }
+    return;
+  }
   pill(x + gx * 1.6f, y + gy * 1.3f + (sleepy ? 10 : 0), wide ? 1.08f : 1, squash, iris_);
 }
 
@@ -194,6 +243,30 @@ void Face::pill(float x, float y, float size, float squash, uint16_t c) {
   }
 }
 
+// A box with round corners, HALFW and HALFH either side of X, Y, leaning LEAN radians; soft edged.
+void Face::box(float x, float y, float halfW, float halfH, float corner, float lean, uint16_t c) {
+  const float cs = cosf(lean), sn = sinf(lean);
+  const float rx = fabsf(halfW * cs) + fabsf(halfH * sn) + 1, ry = fabsf(halfW * sn) + fabsf(halfH * cs) + 1;
+  for (int py = floorf(y - ry); py <= ceilf(y + ry); py++) {
+    if (py < 0 || py >= FACE_H) continue;
+    for (int px = max(0, (int)floorf(x - rx)); px <= min(FACE_W - 1, (int)ceilf(x + rx)); px++) {
+      float dx = px + .5f - x, dy = py + .5f - y;
+      float u = fabsf(dx * cs + dy * sn) - (halfW - corner), v = fabsf(dy * cs - dx * sn) - (halfH - corner);
+      float ou = fmaxf(u, 0), ov = fmaxf(v, 0);
+      float d = sqrtf(ou * ou + ov * ov) + fminf(fmaxf(u, v), 0) - corner;
+      if (d >= .5f) continue;
+      sprite_.drawPixel(px, py, d <= -.5f ? c : mix(c, sprite_.readPixel(px, py), .5f - d));
+    }
+  }
+}
+
+void Face::brow(float x, float y, int side, bool sad, bool angry) {
+  float lean = (style_->browTilt + (angry ? 18 : sad ? -18 : 0)) * PI / 180 * side;
+  float hw = style_->width * .62f, dx = hw * cosf(lean), dy = hw * sinf(lean);
+  // Plus leans the inner end down: on the left eye that is its right end.
+  sprite_.drawWideLine(x - dx, y + dy, x + dx, y - dy, 3, side < 0 ? style_->left : style_->right);
+}
+
 // Listening: a dot where its mouth is, in its eye colour, swelling as you speak.
 void Face::listening(int x, int y, const Pose& p) {
   float r = 6 + p.level * 5 + sinf(p.t * 4) * .6f;
@@ -201,34 +274,39 @@ void Face::listening(int x, int y, const Pose& p) {
 }
 
 void Face::mouth(int x, int y, const Pose& p) {
+  if (style_) mouthAt(x, y, p, style_->mouth, style_->mouthSize);
+  else mouthAt(x, y, p, EYE, 1);
+}
+
+void Face::mouthAt(int x, int y, const Pose& p, uint16_t c, float k) {
   switch (p.mouth) {
     case Mouth::Talk:
-      sprite_.fillEllipse(x, y, 11, 3 + p.level * 15, EYE);
+      sprite_.fillEllipse(x, y, 11 * k, (3 + p.level * 15) * k, c);
       return;
     case Mouth::O:
-      sprite_.fillEllipse(x, y, 7, 8, EYE);
+      sprite_.fillEllipse(x, y, 7 * k, 8 * k, c);
       return;
     case Mouth::Listen:
-      sprite_.fillCircle(x, y, 5, EYE);
+      sprite_.fillCircle(x, y, 5 * k, c);
       return;
     case Mouth::Yawn:
-      sprite_.fillEllipse(x, y + 2, 10, 13, EYE);
+      sprite_.fillEllipse(x, y + 2, 10 * k, 13 * k, c);
       return;
     case Mouth::Grin:
-      arc(sprite_, x, y - 9, 13, 0.2f * PI, 0.8f * PI, 5, EYE);
+      arc(sprite_, x, y - 9 * k, 13 * k, 0.2f * PI, 0.8f * PI, 5, c);
       return;
     case Mouth::Hmm:
-      sprite_.drawWideLine(x - 7, y, x + 7, y, 2.5f, EYE);
+      sprite_.drawWideLine(x - 7 * k, y, x + 7 * k, y, 2.5f, c);
       return;
     case Mouth::Sleep:
-      arc(sprite_, x, y - 2, 6, 0.2f * PI, 0.8f * PI, 4, EYE);
+      arc(sprite_, x, y - 2 * k, 6 * k, 0.2f * PI, 0.8f * PI, 4, c);
       return;
     case Mouth::Frown:
-      arc(sprite_, x, y + 9, 10, 1.25f * PI, 1.75f * PI, 5, EYE);
+      arc(sprite_, x, y + 9 * k, 10 * k, 1.25f * PI, 1.75f * PI, 5, c);
       return;
     default:
       // A small smile.
-      arc(sprite_, x, y - 7, 9, 0.25f * PI, 0.75f * PI, 5, EYE);
+      arc(sprite_, x, y - 7 * k, 9 * k, 0.25f * PI, 0.75f * PI, 5, c);
   }
 }
 
@@ -236,8 +314,8 @@ void Face::mouth(int x, int y, const Pose& p) {
 void Face::lid(int x, int y, int side, bool sad) {
   int in = x - side * 22, out = x + side * 22;
   int high = y - 40, inY = sad ? y - 24 : y + 2, outY = sad ? y + 2 : y - 24;
-  sprite_.fillTriangle(in, high, out, high, out, outY, bg());
-  sprite_.fillTriangle(in, high, out, outY, in, inY, bg());
+  sprite_.fillTriangle(in, high, out, high, out, outY, behind());
+  sprite_.fillTriangle(in, high, out, outY, in, inY, behind());
 }
 
 // A heart for an eye, SIZE times the usual.
@@ -428,9 +506,9 @@ void Face::card(const Card& c, const Pose& p) {
     sprite_.setFont(&fonts::FreeSansBold9pt7b);
     sprite_.setTextDatum(textdatum_t::middle_center);
     sprite_.setTextColor(EYE);
-    sprite_.drawString("Don't", deny[0] + deny[2] / 2, deny[1] + BTN / 2 + 1);
+    sprite_.drawString(yesNo_ ? "No" : "Don't", deny[0] + deny[2] / 2, deny[1] + BTN / 2 + 1);
     sprite_.setTextColor((uint16_t)0xFFFF);
-    sprite_.drawString("Allow", allow[0] + allow[2] / 2, allow[1] + BTN / 2 + 1);
+    sprite_.drawString(yesNo_ ? "Yes" : "Allow", allow[0] + allow[2] / 2, allow[1] + BTN / 2 + 1);
   } else {
     denyBox_[2] = allowBox_[2] = 0;
   }

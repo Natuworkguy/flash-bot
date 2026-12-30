@@ -44,6 +44,15 @@ void track(bool on);
 void external(int w, int h, const int (*boxes)[4], int n, int prefer = -1);
 // Where faces come from now: "computer", "robot" (its own model), or "skin" (skin colour).
 const char* finder();
+// For a behavior its owner let look (flashbot/senses.h). The latest picture, 320 x 240 as the screen's memory has it,
+// into OUT: false when there is none newer than SEQ (which it moves on). looked() says one did in the last 2 seconds,
+// so the screen shows its small red light.
+bool view(uint16_t* out, uint32_t& seq);
+bool looked();
+// The faces in view, the one it follows first: x, y (-1..1 as face()), and its height as a share of the picture's.
+int faces(float (*out)[3], int most);
+// A register of the camera itself: VALUE -1 reads it. -1 when there is no camera.
+int reg(int address, int mask, int value);
 // How bright its pictures are lately (0..255), and whether its camera is in its night setting.
 int light();
 bool night();

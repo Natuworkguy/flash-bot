@@ -192,8 +192,10 @@ void Mood::setHome(float yaw, float pitch) {
   homePitch_ = constrain(pitch, -10.0f, 60.0f);
 }
 
+bool (*Mood::teach)(const String&, float, float) = nullptr;
+
 void Mood::emote(const String& name, float now, float seconds) {
-  if (held_) return;
+  if (held_ || (teach && teach(name, seconds, now))) return;
   customAt_ = -1;  // a face asked for ends an emote of Flash's that is playing
   emoteFor_ = constrain(seconds, 0.0f, 30.0f);
   // Pointed somewhere when asked: it stays pointed there until the gesture is done, rather than

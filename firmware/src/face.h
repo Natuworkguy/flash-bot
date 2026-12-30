@@ -6,8 +6,30 @@
 
 #include "mood.h"
 
+// How its face looks, when a behavior changed it (flashbot/face.h, bot_style): colours as the screen's, sizes in pixels.
+struct FaceStyle {
+  uint16_t left = 0, right = 0, mouth = 0, background = 0, pupilColour = 0, cheekColour = 0;
+  float width = 28, height = 60, apart = 84, round = 1, tilt = 0, pupil = 0, brow = 0, browTilt = 0, cheeks = 0;
+  float mouthSize = 1, mouthDown = 0, x = 0, y = 0, reach = 1;
+  bool hideEyes = false, hideMouth = false, still = false;
+};
+
+// Where something else (a behavior) draws on its face: behind it, in place of its eyes and mouth, over it, or in place
+// of all of it.
+enum class Layer { Behind, Instead, Over, Whole };
+
 class Face {
  public:
+  // DRAW is asked at each layer, with the picture so far: true when it drew there (Whole: it filled it).
+  void layers(bool (*draw)(Layer, M5Canvas&)) { layers_ = draw; }
+  // The look a behavior gave it, or nullptr for its own. Read each time it is drawn.
+  void style(const FaceStyle* s) { style_ = s; }
+  // Pixel art for its eyes (left and right), or nullptr: drawn SCALE times as big, NOTHING see-through.
+  void eyeArt(M5Canvas* left, M5Canvas* right, float scale, uint16_t nothing) {
+    eyeArt_[0] = left, eyeArt_[1] = right, eyeScale_ = scale, eyeNothing_ = nothing;
+  }
+  // The question on its screen is answered with Yes and No, not Allow and Don't.
+  void yesNo(bool on) { yesNo_ = on; }
   void begin();
   void draw(const Pose& pose);
   // A line of text over the whole face: setting up, pairing, errors.
@@ -34,9 +56,10 @@ class Face {
   uint16_t eyeColour() const { return iris_; }
 
  private:
-  void eye(int x, int y, const Pose& p, float gx, float gy);
+  void eye(int x, int y, const Pose& p, float gx, float gy, int side);
   void pill(float x, float y, float size, float squash, uint16_t c);
   void mouth(int x, int y, const Pose& p);
+  void mouthAt(int x, int y, const Pose& p, uint16_t c, float k);
   void listening(int x, int y, const Pose& p);
   void zzz(float t);
   void dots(float t, int cy);
@@ -56,6 +79,16 @@ class Face {
   void caption(const String& text);
   void timerPill();
   void voicePill();
+  bool (*layers_)(Layer, M5Canvas&) = nullptr;
+  bool drew(Layer where) { return layers_ && layers_(where, sprite_); }
+  const FaceStyle* style_ = nullptr;
+  M5Canvas* eyeArt_[2] = {nullptr, nullptr};
+  float eyeScale_ = 1;
+  uint16_t eyeNothing_ = 0;
+  bool yesNo_ = false;
+  uint16_t behind() const;
+  void box(float x, float y, float halfW, float halfH, float corner, float lean, uint16_t c);
+  void brow(float x, float y, int side, bool sad, bool angry);
   M5Canvas art_{&M5.Display};
   bool art_on_ = false;
   M5Canvas sprite_{&M5.Display};

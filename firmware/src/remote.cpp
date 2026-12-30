@@ -32,9 +32,29 @@ String hex(const uint8_t* bytes, size_t n) {
   return out;
 }
 
+// What was just caught, as a button is kept.
+void caughtCode(JsonDocument& one) {
+  if (results.decode_type != decode_type_t::UNKNOWN && results.decode_type != decode_type_t::UNUSED) {
+    one["p"] = typeToString(results.decode_type);
+    one["b"] = results.bits;
+    if (hasACState(results.decode_type)) one["s"] = hex(results.state, results.bits / 8);
+    else one["v"] = uint64ToString(results.value, 16);
+  } else {
+    uint16_t n = getCorrectedRawLength(&results);
+    uint16_t* raw = resultToRawArray(&results);
+    JsonArray timings = one["r"].to<JsonArray>();
+    for (uint16_t i = 0; i < n && i < 400; i++) timings.add(raw[i]);
+    delete[] raw;
+  }
+}
+
+bool hearing = false;  // any press, for a behavior
+
 void stopListening() {
-  if (receiver) receiver->disableIRIn();
   listening = false;
+  if (!receiver) return;
+  if (hearing) receiver->resume();
+  else receiver->disableIRIn();
 }
 }  // namespace
 
@@ -70,24 +90,70 @@ bool learned(String& n, String& c) {
     return false;
   }
   JsonDocument one;
-  if (results.decode_type != decode_type_t::UNKNOWN && results.decode_type != decode_type_t::UNUSED) {
-    one["p"] = typeToString(results.decode_type);
-    one["b"] = results.bits;
-    if (hasACState(results.decode_type)) one["s"] = hex(results.state, results.bits / 8);
-    else one["v"] = uint64ToString(results.value, 16);
-  } else {
-    uint16_t n = getCorrectedRawLength(&results);
-    uint16_t* raw = resultToRawArray(&results);
-    JsonArray timings = one["r"].to<JsonArray>();
-    for (uint16_t i = 0; i < n && i < 400; i++) timings.add(raw[i]);
-    delete[] raw;
-  }
+  caughtCode(one);
   serializeJson(one, code);
   stopListening();
   n = name;
   c = code;
   code = "";
   return true;
+}
+
+void hear(bool on) {
+  if (on == hearing) return;
+  hearing = on;
+  if (listening) return;
+  if (on) {
+    if (!receiver) receiver = new IRrecv(kIrReceivePin, kIrCapture, kIrGapMs, true);
+    receiver->enableIRIn();
+  } else if (receiver) {
+    receiver->disableIRIn();
+  }
+}
+
+bool heard(String& line, String& code) {
+  if (!hearing || listening || !receiver->decode(&results)) return false;
+  if (results.repeat || results.rawlen < 12) {
+    receiver->resume();
+    return false;
+  }
+  JsonDocument one;
+  caughtCode(one);
+  receiver->resume();
+  if (one["r"].is<JsonArray>()) {
+    line = "RAW";
+    for (int t : one["r"].as<JsonArray>()) line += " " + String(t);
+  } else {
+    line = String(one["p"] | "") + " " + (one["s"] | (one["v"] | "")) + " " + String(one["b"] | 0);
+  }
+  serializeJson(one, code);
+  return true;
+}
+
+bool sendTimes(const uint16_t* times, int n, int khz) {
+  if (n <= 0 || n > 1000) return false;
+  sender.sendRaw(times, n, constrain(khz, 20, 60));
+  return true;
+}
+
+bool sendLine(const String& line) {
+  if (line.startsWith("{")) return send(line);
+  int one = line.indexOf(' '), two = line.lastIndexOf(' ');
+  if (one <= 0) return false;
+  JsonDocument code;
+  String kind = line.substring(0, one);
+  if (kind == "RAW") {
+    JsonArray r = code["r"].to<JsonArray>();
+    for (int at = one; at > 0 && at < (int)line.length(); at = line.indexOf(' ', at + 1)) r.add(line.substring(at + 1).toInt());
+  } else {
+    if (two <= one) return false;
+    code["p"] = kind;
+    code["b"] = line.substring(two + 1).toInt();
+    code[hasACState(strToDecodeType(kind.c_str())) ? "s" : "v"] = line.substring(one + 1, two);
+  }
+  String json;
+  serializeJson(code, json);
+  return send(json);
 }
 
 bool timedOut(String& n) {

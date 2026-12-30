@@ -103,6 +103,10 @@ class Mood {
   // A face or a gesture, from the Flash Bot page: "happy", "surprised", "sleepy", "nod", "shake".
   // A face or gesture for a while: SECONDS, or as long as that one takes (0).
   void emote(const String& name, float now, float seconds = 0);
+  // Asked first about each face by name: true when something else (a behavior that taught it one) makes it.
+  static bool (*teach)(const String& name, float seconds, float now);
+  // Not dozing off before this (seconds, as now).
+  void stayAwake(float until) { lastActive_ = fmaxf(lastActive_, until - sleepAfter_); }
   // An emote Flash made: STEPS played one after another, each for its own seconds (30 at most in all).
   void play(const EmoteStep* steps, int n, float now);
   // The step of it playing now, or -1.

@@ -14,6 +14,9 @@ int corners();
 bool black();
 // The background its own screens (face, cards, updates) draw on: dark grey, or black.
 uint16_t bg();
+// WITH may change the finished picture first (a behavior's on_frame), or nullptr.
+void lastTouch(void (*with)(M5Canvas& canvas));
+void leave(bool on);  // left alone: a behavior has the glass
 // CANVAS on the screen, its corners rounded off first.
 void present(M5Canvas& canvas);
 }  // namespace Screen

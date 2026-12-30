@@ -66,4 +66,25 @@ bool musicWaiting();   // waiting for start()
 bool musicHeld();      // stopped to talk: Flash holds the song
 void musicRelease();   // the talk is over: Flash plays it on from where it was
 String musicTitle();
+
+// A behavior's own sounds (flashbot/sound.h), 16-bit mono at RATE: they give way to its voice, its alarms and to being
+// talked to, and hold Flash's music while they play. One at a time: a new one takes the place of the last.
+// A whole one: SAMPLES become its own, to free. False when it can't play now (they are freed then too).
+bool playClip(int16_t* samples, size_t n, int rate);
+// One made as it plays: open, then written a piece at a time (how many fit now), then ended. False or 0: not now.
+bool streamOpen(int rate);
+size_t streamRoom();
+size_t streamWrite(const int16_t* samples, size_t n);
+void streamEnd();
+void soundStop();
+bool soundOn();        // one plays, or is about to
+bool streaming();      // the open one still wants samples
+void soundVolume(int percent);
+float soundLevel();    // how loud it is this moment, 0..1
+// Its microphone, for a behavior its owner let: the samples (16 kHz) from AT on, as they come, while it waits for its
+// wake word; AT moves on. Nothing while it speaks, plays, is talked to or is kept asleep.
+void micWanted(bool on);
+size_t micRead(uint32_t& at, int16_t* out, size_t n);
+// Left alone: a behavior has the speaker and microphone.
+void leave(bool on);
 }  // namespace Voice

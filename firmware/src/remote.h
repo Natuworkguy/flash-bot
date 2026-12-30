@@ -19,6 +19,13 @@ bool learning();
 bool learned(String& name, String& code);
 // Learning ended with nothing caught (shown a moment, then gone).
 bool timedOut(String& name);
+// Hear any remote pressed at it (a behavior wants to know): heard() is true once for each press, with its code as a
+// line, "NEC 20DF10EF 32" (or "RAW 9000 4500 560..."), and as learned() has it.
+void hear(bool on);
+bool heard(String& line, String& code);
+// A code as such a line, or on and off times in microseconds. False if it can't be read.
+bool sendLine(const String& line);
+bool sendTimes(const uint16_t* times, int n, int khz);
 // Press a learned button: CODE as above. False if it can't be read.
 bool send(const String& code);
 // While learning: what to do, on its screen.

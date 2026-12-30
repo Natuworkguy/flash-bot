@@ -188,6 +188,27 @@ void keepPreview(camera_fb_t* fb) {
   previewSeq++;
 }
 
+// A behavior's view: the last picture kept whole, only while one looks.
+constexpr uint32_t LOOKING_MS = 2000;
+volatile uint32_t viewAskedAt = 0, viewSeq = 0;
+SemaphoreHandle_t viewLock = nullptr;
+uint16_t* viewBuf = nullptr;
+
+void keepView(camera_fb_t* fb) {
+  if (!viewBuf) viewBuf = (uint16_t*)ps_malloc(320 * 240 * 2);
+  if (!viewBuf || xSemaphoreTake(viewLock, pdMS_TO_TICKS(20)) != pdTRUE) return;
+  const uint16_t* px = (const uint16_t*)fb->buf;
+  const int w = fb->width, h = fb->height;
+  if (w == 320 && h == 240) {
+    memcpy(viewBuf, px, 320 * 240 * 2);
+  } else {
+    for (int y = 0; y < 240; y++)
+      for (int x = 0; x < 320; x++) viewBuf[y * 320 + x] = px[(y * h / 240) * w + x * w / 320];
+  }
+  viewSeq = viewSeq + 1;
+  xSemaphoreGive(viewLock);
+}
+
 // The picture in 8 x 8 cells; a cell is skin when enough of it is.
 constexpr int CELL = 8, GW = 160 / CELL, GH = 120 / CELL;
 
@@ -399,6 +420,11 @@ void lookTask(void*) {
       previewAt = millis();
       keepPreview(fb);
     }
+    static uint32_t viewedAt = 0;
+    if (viewAskedAt && millis() - viewAskedAt < LOOKING_MS && millis() - viewedAt >= 60) {
+      viewedAt = millis();
+      keepView(fb);
+    }
     esp_camera_fb_return(fb);
     xSemaphoreGive(camLock);
     if (got) {
@@ -454,6 +480,7 @@ bool begin() {
   config = c;
   camLock = xSemaphoreCreateMutex();
   jpegLock = xSemaphoreCreateMutex();
+  viewLock = xSemaphoreCreateMutex();
   jpegBuf = (uint8_t*)ps_malloc(JPEG_ROOM);
   if (ready) xTaskCreatePinnedToCore(lookTask, "look", 16384, nullptr, 1, nullptr, 1);
   return ready;
@@ -549,6 +576,44 @@ void external(int w, int h, const int (*boxes)[4], int n, int prefer) {
   // Mirrored: the camera faces you.
   seenX = -(lastX / w * 2 - 1), seenY = lastY / h * 2 - 1, seenAt = millis(), frames++, ever = true;
   portEXIT_CRITICAL(&lock);
+}
+
+bool view(uint16_t* out, uint32_t& seq) {
+  if (!ready || !viewLock) return false;
+  viewAskedAt = millis() | 1;
+  if (viewSeq == seq || !viewBuf || xSemaphoreTake(viewLock, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+  memcpy(out, viewBuf, 320 * 240 * 2);
+  seq = viewSeq;
+  xSemaphoreGive(viewLock);
+  return true;
+}
+bool looked() { return viewAskedAt && millis() - viewAskedAt < LOOKING_MS; }
+
+int faces(float (*out)[3], int most) {
+  int n = 0;
+#ifdef HAS_FACE_MODEL
+  const float w = 320, h = 240;
+#else
+  const float w = 160, h = 120;
+#endif
+  auto add = [&](int x0, int y0, int x1, int y1) {
+    if (n >= most) return;
+    out[n][0] = -((x0 + x1) / w - 1);  // mirrored: the camera faces you
+    out[n][1] = (y0 + y1) / h - 1;
+    out[n][2] = (y1 - y0) / h;
+    n++;
+  };
+  if (boxX0 < 0) return 0;
+  add(boxX0, boxY0, boxX1, boxY1);
+  for (int i = 0; i < otherCount && i < MOST_FACES; i++) add(others[i][0], others[i][1], others[i][2], others[i][3]);
+  return n;
+}
+
+int reg(int address, int mask, int value) {
+  sensor_t* s = ready ? esp_camera_sensor_get() : nullptr;
+  if (!s || !s->set_reg || !s->get_reg) return -1;
+  viewAskedAt = millis() | 1;
+  return value < 0 ? s->get_reg(s, address, mask) : s->set_reg(s, address, mask, value) == 0 ? value : -1;
 }
 
 int light() { return lightLevel; }

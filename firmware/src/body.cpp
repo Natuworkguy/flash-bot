@@ -32,7 +32,8 @@ bool down = false, gestured = false;
 Body::Glow moodGlow = Body::Glow::Off, shownGlow = Body::Glow::Off;
 uint32_t moodRgb = 0, shownRgb = 0;
 float shownUntil = 0;  // 0: until set otherwise
-bool shownSet = false;
+bool shownSet = false, lightsLeft = false, touchLeft = false;
+uint32_t eachRgb[kBodyLeds], nowRgb[kBodyLeds];
 int bright = 60;
 uint16_t sent[kBodyLeds];
 bool sentOnce = false;
@@ -74,9 +75,12 @@ void begin(uint8_t expander) {
 bool hasTouch() { return touchOk; }
 bool hasLights() { return lightsOk; }
 bool touching() { return down; }
+int zone(int which) { return zones[constrain(which, 0, 2)]; }
+void leaveLights(bool on) { lightsLeft = on, sentOnce = false; }
+void leaveTouch(bool on) { touchLeft = on; }
 
 Touch touch() {
-  if (!touchOk || millis() - lastRead < 40) return Touch::None;
+  if (!touchOk || touchLeft || millis() - lastRead < 40) return Touch::None;
   lastRead = millis();
   uint8_t out = read8(kBodyTouch, kBodyOutput1);
   // Two bits a zone, back first in the chip's order: front, middle, back here.
@@ -125,6 +129,20 @@ void show(Glow glow, uint32_t rgb, float seconds, float speed) {
   shownUntil = seconds > 0 ? millis() / 1000.0f + seconds : 0;
 }
 
+void showEach(const uint32_t colours[12], float seconds) {
+  memcpy(eachRgb, colours, sizeof eachRgb);
+  show(Glow::Each, 0, seconds);
+}
+
+void showing(uint32_t out[12]) { memcpy(out, nowRgb, sizeof nowRgb); }
+
+bool sendRaw(const uint16_t rgb565[12]) {
+  uint8_t data[kBodyLeds * 2];
+  for (int i = 0; i < kBodyLeds; i++) data[i * 2] = rgb565[i] & 0xFF, data[i * 2 + 1] = rgb565[i] >> 8;
+  if (!lightsOk || !M5.In_I2C.writeRegister(base, kBodyLedRam, data, sizeof data, kBodyHz)) return false;
+  return write8(base, kBodyLedCfg, read8(base, kBodyLedCfg) | (1 << 6));  // show them
+}
+
 void mood(Glow glow, uint32_t rgb) {
   moodGlow = glow;
   moodRgb = rgb;
@@ -136,7 +154,7 @@ static float filled = 0;
 void progress(float fraction) { filled = constrain(fraction, 0.0f, 1.0f); }
 
 void tick(float now) {
-  if (!lightsOk) return;
+  if (!lightsOk || lightsLeft) return;
   if (shownSet && shownUntil && now >= shownUntil) shownSet = false;
   phase += constrain(now - lastTick, 0.0f, .25f) * (shownSet ? shownSpeed : 1);
   lastTick = now;
@@ -156,6 +174,7 @@ void tick(float now) {
     switch (glow) {
       case Glow::Off: level = 0; break;
       case Glow::Solid: break;
+      case Glow::Each: rr = (eachRgb[i] >> 16) & 0xFF, gg = (eachRgb[i] >> 8) & 0xFF, bb = eachRgb[i] & 0xFF; break;
       case Glow::Breathe: level = .25f + .75f * (.5f + .5f * sinf(phase * 2.4f)); break;
       case Glow::Spin: {
         float d = fmodf(at - phase * .9f + 10, 1);
@@ -182,6 +201,8 @@ void tick(float now) {
         break;
       }
     }
+    nowRgb[i] = (uint32_t(constrain(rr * level, 0.0f, 255.0f)) << 16) | (uint32_t(constrain(gg * level, 0.0f, 255.0f)) << 8) |
+                uint32_t(constrain(bb * level, 0.0f, 255.0f));
     level *= k;
     want[i] = to565(rr * level, gg * level, bb * level);
   }
@@ -189,13 +210,7 @@ void tick(float now) {
   if (sentOnce && !memcmp(want, sent, sizeof want)) return;
   if (millis() - lastSend < 33) return;
   lastSend = millis();
-  uint8_t data[kBodyLeds * 2];
-  for (int i = 0; i < kBodyLeds; i++) {
-    data[i * 2] = want[i] & 0xFF;
-    data[i * 2 + 1] = want[i] >> 8;
-  }
-  if (!M5.In_I2C.writeRegister(base, kBodyLedRam, data, sizeof data, kBodyHz)) return;
-  write8(base, kBodyLedCfg, read8(base, kBodyLedCfg) | (1 << 6));  // show them
+  if (!sendRaw(want)) return;
   memcpy(sent, want, sizeof want);
   sentOnce = true;
 }

@@ -3,6 +3,8 @@
 #include <HTTPClient.h>
 #include <M5Unified.h>
 
+#include <algorithm>
+
 #include "config.h"
 #include "eyes.h"
 #include "link.h"
@@ -41,6 +43,22 @@ bool speakerOn() {
   M5.Speaker.setVolume(loudness);
   return true;
 }
+// A behavior's sound: a clip of its own memory, or a ring filled as it plays. Under sayLock.
+int16_t* clip = nullptr;
+size_t clipLen = 0;
+constexpr size_t STREAM = 12000;  // samples: half a second
+int16_t* streamRing = nullptr;
+volatile size_t streamIn = 0, streamOut = 0;  // counted up for ever, taken round the ring
+volatile bool pendingSound = false, soundPlays = false, soundStopNow = false, streamIsOpen = false, isStream = false;
+volatile int soundRate = 24000, soundVol = 100;
+volatile float soundLoud = 0;
+volatile bool leftAlone = false;
+// Its microphone's last two half seconds, as they fill: a sample not here yet is NOT_YET (the microphone never gives it).
+constexpr int16_t NOT_YET = INT16_MIN;
+constexpr size_t EAR = RATE * WAKE_CHUNK_MS / 1000;
+int16_t* earBufs[2] = {nullptr, nullptr};
+volatile uint32_t earSeq = 0;      // how many half seconds were begun: the last is in earBufs[(earSeq - 1) & 1]
+volatile bool earOpen = false, earWanted = false;
 volatile bool pendingSay = false, listenNow = false, listenFirst = false, talking = false, pendingAsk = false;
 String toAsk;  // under sayLock
 void sendAsk(const String& text, const String& speaker = "");
@@ -72,20 +90,37 @@ void micOn() {
 
 // The wake word: half-second pieces, sent to Flash, until it says it heard it.
 bool waitForName() {
-  constexpr size_t N = RATE * WAKE_CHUNK_MS / 1000;
-  static int16_t* bufs[2] = {(int16_t*)ps_malloc(N * 2), (int16_t*)ps_malloc(N * 2)};
-  int i = 0;
-  M5.Mic.record(bufs[i], N, RATE);
+  constexpr size_t N = EAR;
+  int16_t** bufs = earBufs;
+  if (!bufs[0]) bufs[0] = (int16_t*)ps_malloc(N * 2), bufs[1] = (int16_t*)ps_malloc(N * 2);
+  if (!bufs[0] || !bufs[1]) {
+    delay(200);
+    return false;
+  }
+  auto record = [&](int which) {
+    std::fill(bufs[which], bufs[which] + N, NOT_YET);
+    earSeq = earSeq + 1;
+    M5.Mic.record(bufs[which], N, RATE);
+  };
+  struct Open {
+    Open() { earOpen = true; }
+    ~Open() { earOpen = false; }
+  } open;
+  int i = earSeq & 1;
+  record(i);
   while (mode == Mode::Wake && !listenNow && !pendingSay && !pendingAsk && !pendingBeep && !pendingRing &&
-         pendingTune < 0 && !(pendingMusic && !musicWait) && !pendingRelease) {
-    if (held || wordOff) {
+         pendingTune < 0 && !(pendingMusic && !musicWait) && !pendingRelease && !pendingSound && !leftAlone) {
+    if (held || (wordOff && !earWanted)) {
+      earOpen = false;
       delay(200);
       continue;
     }
     int done = i;
     i ^= 1;
-    M5.Mic.record(bufs[i], N, RATE);  // the next piece records while this one is sent
+    earOpen = true;
+    record(i);  // the next piece records while this one is sent
     while (M5.Mic.isRecording() > 1) delay(5);
+    if (wordOff) continue;  // only a behavior listens
     JsonDocument body, out;
     body["id"] = wakeId;
     body["data"] = Link::b64((const uint8_t*)bufs[done], N * 2);
@@ -263,7 +298,59 @@ void tellFlash(const char* arg) {
 }
 
 // Something else wants the sound chip: what it says or hears comes first.
-bool wanted() { return pendingSay || listenNow || pendingAsk || pendingRing || pendingBeep || pendingTune >= 0; }
+bool wantedFirst() { return pendingSay || listenNow || pendingAsk || pendingRing || pendingBeep || pendingTune >= 0; }
+bool wanted() { return wantedFirst() || pendingSound; }
+
+// A behavior's sound, a slice at a time from the chip's own memory as speech is.
+void soundNow() {
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  int16_t* mine = clip;
+  size_t len = clipLen;
+  bool stream = isStream;
+  clip = nullptr;
+  soundStopNow = false;
+  soundPlays = true;
+  pendingSound = false;
+  xSemaphoreGive(sayLock);
+  constexpr size_t SLICE = 768;  // 32 ms: soon enough for sound made as it plays
+  static int16_t* slices[3] = {(int16_t*)heap_caps_malloc(SLICE * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                               (int16_t*)heap_caps_malloc(SLICE * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                               (int16_t*)heap_caps_malloc(SLICE * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)};
+  if ((mine || stream) && slices[0] && slices[1] && slices[2] && speakerOn()) {
+    int next = 0;
+    size_t at = 0;
+    uint32_t fed = millis();
+    while (!soundStopNow && !pendingSound && !wantedFirst()) {
+      size_t have = stream ? streamIn - streamOut : len - at;
+      bool ended = stream ? !streamIsOpen : true;
+      if (!have && ended && !M5.Speaker.isPlaying(2)) break;
+      if (stream && !have && millis() - fed > 3000) break;  // opened, and nothing comes
+      if (!have || (!ended && have < SLICE) || M5.Speaker.isPlaying(2) >= 2) {
+        delay(3);
+        continue;
+      }
+      size_t n = min(have, SLICE);
+      if (stream) {
+        for (size_t k = 0; k < n; k++) slices[next][k] = streamRing[(streamOut + k) % STREAM];
+        streamOut = streamOut + n;
+      } else {
+        memcpy(slices[next], mine + at, n * 2);
+        at += n;
+      }
+      fed = millis();
+      M5.Speaker.setChannelVolume(2, soundVol * 255 / 100);
+      M5.Speaker.playRaw(slices[next], n, soundRate, false, 1, 2);
+      soundLoud = min(1.0f, peak(slices[next], n) / 14000.0f);
+      next = (next + 1) % 3;
+    }
+    M5.Speaker.stop(2);
+  }
+  free(mine);
+  soundLoud = 0;
+  if (stream && !pendingSound) streamIsOpen = false;
+  soundPlays = false;
+  micOn();
+}
 
 // Plays it as it comes, a couple of seconds kept in PSRAM against the Wi-Fi's hiccups, then queued a
 // slice at a time from the chip's own memory (as speech is, so the camera isn't starved).
@@ -450,6 +537,13 @@ void voiceTask(void*) {
   micOn();
   wakeId = newId();
   for (;;) {
+    if (leftAlone) {
+      M5.Mic.end();
+      M5.Speaker.end();
+      while (leftAlone) delay(50);
+      micOn();
+      continue;
+    }
     if (pendingTune >= 0) {
       int which = pendingTune;
       pendingTune = -1;
@@ -517,6 +611,10 @@ void voiceTask(void*) {
         musicHolding = false;
         tellFlash("release");
       }
+      continue;
+    }
+    if (pendingSound) {
+      soundNow();
       continue;
     }
     if (pendingMusic && !musicWait) {
@@ -632,6 +730,81 @@ void musicVolume(int percent) {
   musicVol = constrain(percent, 0, 100);
   M5.Speaker.setChannelVolume(1, musicVol * 255 / 100);
 }
+
+bool playClip(int16_t* samples, size_t n, int rate) {
+  if (!samples || !n || held || leftAlone || talking || wantedFirst() || mode != Mode::Wake) {
+    free(samples);
+    return false;
+  }
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  free(clip);  // one that never got to play
+  clip = samples;
+  clipLen = n;
+  soundRate = constrain(rate, 4000, 48000);
+  isStream = streamIsOpen = false;
+  pendingSound = true;
+  xSemaphoreGive(sayLock);
+  return true;
+}
+
+bool streamOpen(int rate) {
+  if (held || leftAlone || talking || wantedFirst()) return false;
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  if (!streamRing) streamRing = (int16_t*)ps_malloc(STREAM * 2);
+  bool can = streamRing && !(soundPlays && isStream);
+  if (can) {
+    free(clip);
+    clip = nullptr;
+    streamIn = streamOut = 0;
+    soundRate = constrain(rate, 4000, 48000);
+    isStream = streamIsOpen = true;
+    pendingSound = true;
+  }
+  xSemaphoreGive(sayLock);
+  return can;
+}
+bool streaming() { return streamIsOpen; }
+size_t streamRoom() { return streamIsOpen ? STREAM - (streamIn - streamOut) : 0; }
+size_t streamWrite(const int16_t* samples, size_t n) {
+  n = min(n, streamRoom());
+  for (size_t k = 0; k < n; k++) streamRing[(streamIn + k) % STREAM] = samples[k];
+  streamIn = streamIn + n;
+  return n;
+}
+void streamEnd() { streamIsOpen = false; }
+void soundStop() {
+  xSemaphoreTake(sayLock, portMAX_DELAY);
+  pendingSound = false;
+  streamIsOpen = false;
+  free(clip);
+  clip = nullptr;
+  soundStopNow = true;
+  xSemaphoreGive(sayLock);
+}
+bool soundOn() { return pendingSound || soundPlays; }
+void soundVolume(int percent) { soundVol = constrain(percent, 0, 100); }
+float soundLevel() { return soundLoud; }
+
+void micWanted(bool on) { earWanted = on; }
+size_t micRead(uint32_t& at, int16_t* out, size_t n) {
+  uint32_t seq = earSeq;
+  if (!earOpen || held || seq < 2) return 0;
+  uint32_t oldest = (seq - 2) * EAR;
+  // Behind (or never asked before): from what is newest, a tenth of a second back.
+  if (at < oldest || at > seq * EAR) at = oldest;
+  size_t got = 0;
+  while (got < n) {
+    uint32_t chunk = at / EAR;
+    if (chunk >= seq) break;
+    int16_t v = earBufs[chunk & 1][at % EAR];
+    if (v == NOT_YET) break;
+    out[got++] = v;
+    at++;
+  }
+  return got;
+}
+void leave(bool on) { leftAlone = on; }
+
 bool musicPlaying() { return musicOn || pendingMusic; }
 uint32_t musicStartedMs() { return musicStartMs; }
 bool musicWaiting() { return pendingMusic && musicWait; }

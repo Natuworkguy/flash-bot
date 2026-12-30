@@ -5,6 +5,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -22,6 +23,7 @@ class String {
   size_t length() const { return s_.size(); }
   int indexOf(const String& what) const { auto at = s_.find(what.s_); return at == std::string::npos ? -1 : int(at); }
   bool operator==(const String& o) const { return s_ == o.s_; }
+  bool equalsIgnoreCase(const String& o) const { return !strcasecmp(s_.c_str(), o.s_.c_str()); }
   friend String operator+(const String& a, const String& b) { return a.s_ + b.s_; }
 
  private:
@@ -33,6 +35,12 @@ inline uint32_t millis() {
   static const auto from = steady_clock::now();
   return uint32_t(duration_cast<milliseconds>(steady_clock::now() - from).count()) + 20000;  // up a while already
 }
+inline uint32_t micros() { return millis() * 1000; }
+#define RTC_NOINIT_ATTR
+#define ESP_PLATFORM_SHIM 1
+template <class T, class L, class H> T constrain(T v, L low, H high) { return v < low ? T(low) : v > high ? T(high) : v; }
+using std::max;
+using std::min;
 inline uint32_t esp_random() { return uint32_t(random()) * 2u + (random() & 1); }
 struct FakeSerial {
   void printf(const char*, ...) {}
@@ -43,7 +51,8 @@ inline size_t strlcpy(char* out, const char* in, size_t room) { snprintf(out, ro
 using TaskHandle_t = pthread_t*;
 constexpr int pdPASS = 1;
 #define pdMS_TO_TICKS(ms) (ms)
-inline thread_local TaskHandle_t shimMe = nullptr;
+inline pthread_t shimMain;
+inline thread_local TaskHandle_t shimMe = &shimMain;
 inline TaskHandle_t xTaskGetCurrentTaskHandle() { return shimMe; }
 struct ShimStart {
   void (*run)(void*);
@@ -51,9 +60,10 @@ struct ShimStart {
   TaskHandle_t me;
 };
 inline int xTaskCreatePinnedToCore(void (*run)(void*), const char*, uint32_t, void* arg, int, TaskHandle_t* out, int) {
-  *out = new pthread_t;
-  auto* start = new ShimStart{run, arg, *out};
-  return pthread_create(*out, nullptr, [](void* p) -> void* {
+  auto* made = new pthread_t;
+  if (out) *out = made;
+  auto* start = new ShimStart{run, arg, made};
+  return pthread_create(made, nullptr, [](void* p) -> void* {
     ShimStart s = *(ShimStart*)p;
     delete (ShimStart*)p;
     pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr);

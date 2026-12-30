@@ -10,7 +10,26 @@ class Head {
   void begin();
   // Point the head: YAW right is positive, PITCH up is positive, degrees.
   // Called every frame; the servos ease there instead of jumping.
-  void aim(float yaw, float pitch, float dt);
+  // EXACT: right there now, for something that eases it itself (a behavior's path).
+  void aim(float yaw, float pitch, float dt, bool exact = false);
+  // How fast it eases there, 1 as usual; and how far it may go, within what the build allows (degrees).
+  void speed(float times) { speed_ = constrain(times, 0.1f, 3.0f); }
+  void within(float left, float right, float down, float up);
+  void withinAll() { within(-YAW_LIMIT, YAW_LIMIT, -90, 90); }
+  // Moved by hand since the last look: true, and where to (degrees).
+  bool movedByHand(float& yaw, float& pitch);
+  // Left alone (a behavior has its servos): nothing is sent to them.
+  void leave(bool on);
+  // For flashbot_direct.h: a servo's registers, and degrees as steps.
+  bool readServo(uint8_t id, uint8_t addr, uint8_t n, uint8_t* out) { return read(id, addr, n, out); }
+  void writeServo(uint8_t id, uint8_t addr, const uint8_t* data, uint8_t n);
+  void go(uint8_t id, int steps, uint16_t ms, uint16_t speed);
+  void torque(uint8_t id, bool on) { writeByte(id, 40, on); }
+  bool power(bool on);
+  int yawSteps(float yaw) const { return yawCenter_ + int(yaw * 1024.0f / 300); }
+  int pitchSteps(float pitch) const { return pitchLevel_ + pitchSign_ * int(pitch * 1024.0f / 300); }
+  float yawOf(int steps) const { return (steps - yawCenter_) * 300 / 1024.0f; }
+  float pitchOf(int steps) const { return pitchSign_ * (steps - pitchLevel_) * 300 / 1024.0f; }
   // Torque off: it can be moved by hand, and draws nothing while it sleeps. The next aim()
   // turns it back on.
   void relax();
@@ -57,6 +76,9 @@ class Head {
   float upDeg_ = PITCH_UP;
   uint32_t rawUntil_ = 0;
   int lastYaw_ = -1, lastPitch_ = -1;
+  float speed_ = 1, left_ = -YAW_LIMIT, right_ = YAW_LIMIT, down_ = -90, up_ = 90;
+  bool left_alone_ = false, hand_ = false;
+  float handYaw_ = 0, handPitch_ = 0;
   bool ok_ = false, relaxed_ = false;
   // Resting while still: where it was told to point, where it settled once let go (servo steps,
   // -1 until read), when it last moved, and when it next looks whether it was moved by hand.

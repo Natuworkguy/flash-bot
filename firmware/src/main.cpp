@@ -14,6 +14,8 @@
 #endif
 
 #include "battery.h"
+#include "behavior/loop.h"
+#include "behavior/robot.h"
 #include "behaviors.h"
 #include "body.h"
 #include "cards.h"
@@ -24,6 +26,7 @@
 #include "facepick.h"
 #include "head.h"
 #include "link.h"
+#include "near.h"
 #include "onboard.h"
 #include "ota.h"
 #include "player.h"
@@ -34,6 +37,9 @@
 #include "menu.h"
 #include "viewer.h"
 #include "voice.h"
+
+// Its loop's own stack: behaviors' files, and with direct access their own code, run on it too.
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);
 
 static Face face;
 static Head head;
@@ -51,6 +57,25 @@ static bool screenOff = false;  // "Screen off" from its menu: dark until touche
 static bool waitingReply = false, spokeThisTurn = false;
 // Something asked of Flash that nobody said aloud (a card's question, a behavior's): not told on as words heard.
 static bool nobodySaid = false;
+// Chats Flash works in now, as its mood last had them; how bright its screen is, when a behavior sets it (0..100), or -1.
+static int busyChats = 0, askedBright = -1;
+// Yes or No to a behavior's question: its id on its screen ("b:3"), until when, and what was said (1, 0, -1 not yet).
+static String behaviorAsks;
+static uint32_t behaviorAsksUntil = 0;
+static int behaviorAnswer = -1;
+
+// Said aloud, and its behaviors told first: without its face cues ("[bot:love]").
+static void sayAloud(const String& text) {
+  String words = text;
+  for (int from = words.indexOf("[bot:"); from >= 0; from = words.indexOf("[bot:")) {
+    int end = words.indexOf(']', from);
+    if (end < 0) break;
+    words.remove(from, end + 1 - from);
+  }
+  words.trim();
+  Behaviors::said(words);
+  Voice::say(text);
+}
 static void askFlash(const String& text) {
   nobodySaid = true;
   Voice::ask(text);
@@ -537,6 +562,8 @@ static void settingsTask(void*) {
         portEXIT_CRITICAL(&settingsLock);
         setRecords("cards", values["cards"] | "{}");
         setRecords("ir", values["ir_codes"] | "{}");
+        Behaviors::allowed(values["behaviors_allow"] | "");
+        Behaviors::optionsArrived(values["behaviors_options"] | "");
         Behaviors::switchedOff(values["behaviors_off"] | "");
       }
     }
@@ -592,6 +619,11 @@ static void settingsTask(void*) {
       JsonDocument data;
       Behaviors::describe(data["list"].to<JsonArray>());
       Link::signal("behavior-state", data);
+    }
+    {
+      // Each one's settings, for the page to show (a few at a time: every one is a request of its own).
+      JsonDocument its;
+      if (Behaviors::nextOptions(its)) Link::signal("behavior-options", its);
     }
     if (statusWanted && statusState[0]) {
       statusWanted = false;
@@ -741,7 +773,7 @@ static void greet(const String& name, bool owner) {
         askFlash("(Flash Bot just saw me for the first time this morning.) Good morning! Brief me out loud in a "
                    "few short sentences: what's on today, and anything waiting for me.");
       } else {
-        Voice::say("Hi " + name + "!");
+        sayAloud("Hi " + name + "!");
       }
     }
   }
@@ -897,6 +929,13 @@ static void tapCard(const String& uid, const String& kind, float t) {
 static void answer(char yes, float t, bool byKey) {
   String id = mood.asking();
   if (!id.length()) return;
+  if (id.startsWith("b:")) {
+    // A behavior's own question: told to it, and nothing of Flash's.
+    if (id == behaviorAsks) behaviorAnswer = yes == 'y', behaviorAsks = "";
+    mood.answered(id, t);
+    Voice::tune(4);
+    return;
+  }
   if (yes == 'y' && keyOnly && !byKey) {
     // Only its key card says yes: a shake, amber lights, and the question stays.
     mood.emote("shake", t, .8f);
@@ -947,8 +986,12 @@ static void bodyTick(float t) {
       break;
   }
   if (Cards::ok() && !Remote::learning()) {
-    String uid, kind;
-    if (Cards::tapped(uid, kind)) tapCard(uid, kind, t);
+    String uid, kind, words;
+    const bool read = BOT_ANY(tag);
+    if (Cards::tapped(uid, kind, read ? &words : nullptr)) {
+      if (read) Behaviors::tag(uid, kind, words);
+      tapCard(uid, kind, t);
+    }
   }
   String name, code;
   if (Remote::learned(name, code)) {
@@ -1221,6 +1264,8 @@ static void onEvent(const Event& e) {
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "lights_off")) setLightsOff(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "deep_sleep")) setDeepSleep(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "behaviors_off")) Behaviors::switchedOff(e.text);
+  else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "behaviors_allow")) Behaviors::allowed(e.text);
+  else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "behaviors_options")) Behaviors::optionsArrived(e.text);
   else if (type == "extension-setting" && e.title == "bot" && !strcmp(e.id, "prefs")) {
     setLimits(e.text);
     settingsAgain = true;  // its own settings may have changed
@@ -1284,7 +1329,12 @@ static void onEvent(const Event& e) {
       deserializeJson(data, e.text);
       if (!strcmp(e.id, "behavior-run")) Behaviors::run(data["id"] | "", data["words"] | "");
       else if (!strcmp(e.id, "behavior-retry")) Behaviors::forgive(data["id"] | "");
-      else if (strcmp(e.id, "behavior-how")) return;
+      else if (!strcmp(e.id, "behavior-tell")) {
+        // From a behavior on another robot, to those here.
+        if (String(data["robot"] | "") != Link::myId()) Behaviors::message("robot", data["text"] | "");
+        return;
+      } else if (strcmp(e.id, "behavior-how")) return;
+      else Behaviors::tellOptions();
       behaviorsAsked = true;
       return;
     }
@@ -1470,7 +1520,10 @@ static void onEvent(const Event& e) {
         else mood.emote(data["name"] | "", t, data["seconds"] | 0.0f);
       } else if (!strcmp(e.id, "say")) {
         // Voice mode on the computer, speaking through the robot.
-        if (!mood.held()) Voice::sayFor(data["text"] | "", data["id"] | "");
+        if (!mood.held()) {
+          Behaviors::said(data["text"] | "");
+          Voice::sayFor(data["text"] | "", data["id"] | "");
+        }
       } else if (!strcmp(e.id, "beep")) {
         Voice::beep();
       } else if (!strcmp(e.id, "hush")) {
@@ -1490,7 +1543,7 @@ static void onEvent(const Event& e) {
   else if (type == "assistant" && mine && waitingReply) {
     String said = speakable(e.text);
     if (said.length()) {
-      Voice::say(said);  // its face cues ("[bot:love]") are made as it says them
+      sayAloud(said);  // its face cues ("[bot:love]") are made as it says them
       spokeThisTurn = true;
     }
   }
@@ -1636,8 +1689,11 @@ void setup() {
     if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT) quickCrashes++;
     else quickCrashes = 0;
   }
-  Behaviors::begin(crashedIn, quickCrashes >= 3);
-  if (!strncmp(crashedIn, "b:", 2))
+  Behaviors::beginParts();
+  Behaviors::begin(crashedIn, quickCrashes);
+  if (Behaviors::brokeLoop()[0])
+    snprintf(restartWhy, sizeof restartWhy, "The behavior \"%s\" stopped me, so it is off now.", Behaviors::brokeLoop());
+  else if (!strncmp(crashedIn, "b:", 2))
     snprintf(restartWhy, sizeof restartWhy, "The behavior \"%s\" crashed me, so it is off now.", crashedIn + 2);
   booting(BOOT_HEAD);
   head.begin();
@@ -1694,7 +1750,7 @@ void setup() {
        reset == ESP_RST_WDT || reset == ESP_RST_SW);
   sleepStateMarker = SLEEP_STATE_MARKER;
   sleptBeforeReset = false;
-  if (whyRestarted()) {
+  if (whyRestarted() || Behaviors::brokeLoop()[0]) {
     Serial.printf("Restarted: %s\n", restartWhy);
 
     if (!restoreSleep) mood.status({"notify", "I restarted", restartWhy}, now());
@@ -1735,6 +1791,7 @@ static void goDeep(const char* why, long wakeIn, float t) {
   data["wake_in"] = wakeIn;
   data["checks_every"] = checks ? checkMinutes : 0;
   Link::signal("status", data);
+  Behaviors::keepNow();
   Voice::hush();
   Body::brightness(0);
   Body::tick(t);
@@ -1848,18 +1905,24 @@ static void behaviorDoes(const Behaviors::Ask& a, float t) {
   switch (a.what) {
     case Ask::Face: mood.emote(a.a, t, constrain(a.x, 0.0f, 30.0f)); break;
     case Ask::Look:
+      Behaviors::endPath();
       mood.steer(constrain(a.x, -YAW_LIMIT, YAW_LIMIT), constrain(a.y, -PITCH_DOWN, head.upLimit()), t);
       break;
-    case Ask::Home: mood.goHome(t); break;
+    case Ask::Home:
+      Behaviors::endPath();
+      mood.goHome(t);
+      break;
     case Ask::Lights: {
       static const Body::Glow glows[] = {Body::Glow::Off, Body::Glow::Solid, Body::Glow::Breathe, Body::Glow::Spin,
                                          Body::Glow::Flash, Body::Glow::Rainbow, Body::Glow::Sweep};
-      int which = constrain((int)a.y, 0, 6);
-      Body::show(glows[which], a.n & 0xffffff, fmaxf(0, a.x));
+      // How they move, and over it how fast, in hundredths.
+      int which = constrain((int)a.y % 10, 0, 6), speed = (int)a.y / 10;
+      Behaviors::lightsAsked(a.who);
+      Body::show(glows[which], a.n & 0xffffff, fmaxf(0, a.x), speed ? speed / 100.0f : 1);
       break;
     }
     case Ask::Say:
-      if (!Voice::speaking()) Voice::say(a.a);
+      if (!Voice::speaking()) sayAloud(a.a);
       break;
     case Ask::Beep: Voice::beep(); break;
     case Ask::Tune: Voice::tune(constrain((int)a.x, 0, 4)); break;
@@ -1868,7 +1931,8 @@ static void behaviorDoes(const Behaviors::Ask& a, float t) {
       static float shown = -10;
       if (t - shown < 1) break;
       shown = t;
-      mood.status({"notify", a.a, a.b}, t);
+      static const char* const kinds[] = {"notify", "done", "warn", "ping", "hello", "alarm"};
+      mood.status({kinds[constrain((int)a.x, 0, 5)], a.a, a.b}, t);
       break;
     }
     case Ask::Picture: behaviorPicture(a); break;
@@ -1884,24 +1948,101 @@ static void behaviorDoes(const Behaviors::Ask& a, float t) {
   }
 }
 
+// Its parts, for what their functions do on this loop (behavior/robot.h).
+namespace Robot {
+Face& face() { return ::face; }
+Head& head() { return ::head; }
+Mood& mood() { return ::mood; }
+float now() { return ::now(); }
+void timer(float seconds, const String& label) {
+  addTimer(seconds, label, false);
+  statusWanted = true;
+}
+void timersOff() {
+  timerCount = 0;
+  Voice::stopRinging();
+  statusWanted = true;
+}
+void brightness(int percent) { askedBright = percent; }
+void ask(const String& question) {
+  if (behaviorAsks.length()) ::mood.answered(behaviorAsks, ::now());
+  behaviorAsks = "";
+  behaviorAnswer = -1;
+  if (!question.length()) return;
+  static int number = 0;
+  behaviorAsks = "b:" + String(++number);
+  behaviorAsksUntil = millis() + 31000;
+  ::mood.status({"ask", "Yes or no?", question.substring(0, 200), behaviorAsks}, ::now());
+}
+int answered() { return behaviorAnswer; }
+bool stillAsking() { return behaviorAsks.length() && int32_t(millis() - behaviorAsksUntil) < 0; }
+void playSteps(const bot_step* steps, int n) {
+  EmoteStep out[MaxEmoteSteps];
+  n = min(n, MaxEmoteSteps);
+  for (int i = 0; i < n; i++) {
+    const bot_step& from = steps[i];
+    EmoteStep& to = out[i];
+    to.seconds = from.seconds > 0 ? from.seconds : 1;
+    to.eyes = constrain((int)from.eyes, -1, 11);
+    to.mouth = constrain((int)from.mouth, -1, 8);
+    to.yaw = constrain(from.right, -60.0f, 60.0f);
+    to.pitch = constrain(from.up, -20.0f, 30.0f);
+    to.gaze = from.gaze_right != 0 || from.gaze_down != 0;
+    to.gazeX = constrain(from.gaze_right, -1.0f, 1.0f);
+    to.gazeY = constrain(from.gaze_down, -1.0f, 1.0f);
+    to.wobble = constrain(from.wobble, 0.0f, 25.0f);
+    to.bob = constrain(from.bob, 0.0f, 15.0f);
+    to.hz = from.hz > 0 ? constrain(from.hz, 0.2f, 8.0f) : 2;
+    static const Body::Glow glows[] = {Body::Glow::Off, Body::Glow::Solid, Body::Glow::Breathe, Body::Glow::Spin,
+                                       Body::Glow::Flash, Body::Glow::Rainbow, Body::Glow::Sweep};
+    StepExtras& x = stepExtras[i];
+    x = StepExtras();
+    x.lights = from.glow != BOT_LIGHTS_OFF;
+    x.glow = glows[constrain((int)from.glow, 0, 6)];
+    x.rgb = from.colour & 0xffffff;
+    x.beep = from.beep;
+    x.seconds = to.seconds;
+  }
+  stepShown = -1;
+  ::mood.play(out, n, ::now());
+}
+String remoteName(const String& code) {
+  JsonDocument codes, one;
+  if (deserializeJson(one, code) || deserializeJson(codes, records("ir"))) return "";
+  for (JsonPair kv : codes.as<JsonObject>()) {
+    JsonVariant its = kv.value();
+    if (its["p"].isNull() || its["p"] != one["p"]) continue;
+    if (its["v"] == one["v"] && its["s"] == one["s"]) return kv.key().c_str();
+  }
+  return "";
+}
+}  // namespace Robot
+
 // Each pass of the loop: what they asked for, done; about 20 times a second, what they can know.
 static void behaviorsTick(float t) {
   if (quickCrashes && quickCrashes < 3 && millis() > BEHAVIOR_SETTLES_MS) quickCrashes = 0;
   if (!Behaviors::count()) return;
   Behaviors::Ask ask;
   for (int i = 0; i < 4 && Behaviors::next(ask); i++) behaviorDoes(ask, t);
+  Behaviors::doJobs();
   Behaviors::tick();
+  Behaviors::partsTick(t);
   static uint32_t at = 0, told = 0;
   if (millis() - told > 1000 && Behaviors::changed()) told = millis(), behaviorsAsked = true;
   if (millis() - at < 50) return;
   at = millis();
   for (auto& s : seen)
     if (s.here && millis() - s.at > 4000) s.here = false, Behaviors::person(s.name.c_str(), false);
+  static bool playing = false;
+  if (Voice::musicPlaying() != playing) playing = !playing, Behaviors::song(playing ? Voice::musicTitle() : String(""));
   Behaviors::Senses s;
   s.state = (bot_state)mood.state();
+  s.stateFor = mood.stateAge(t);
   s.talking = Voice::speaking() || waitingReply || mood.state() == State::Listening;
   s.touched = Body::touching();
   s.held = mood.held();
+  s.online = Link::hearing();
+  s.busy = busyChats;
   float x, y;
   uint32_t age, frame;
   if (seeing && Camera::face(x, y, age, frame) && age < LOST_AFTER) {
@@ -1909,17 +2050,58 @@ static void behaviorsTick(float t) {
     s.right = head.yaw() + x * VIEW_HALF_W;
     s.up = head.pitch() - y * VIEW_HALF_H;
   }
+  // How it is held and moved. (Up its screen is Y: whichever way this one's chip has that, as it stood when it started.)
+  static float upright = 0, shaking = 0;
+  static bot_side side = BOT_UPRIGHT, sideNext = BOT_UPRIGHT;
+  static uint32_t sideAt = 0;
   M5.Imu.getAccel(&s.x, &s.y, &s.z);
+  M5.Imu.getGyro(&s.turnX, &s.turnY, &s.turnZ);
+  s.hasMag = M5.Imu.getMag(&s.magX, &s.magY, &s.magZ);
+  if (!upright && fabsf(s.y) > .7f) upright = s.y > 0 ? 1 : -1;
+  const float jolt = fabsf(sqrtf(s.x * s.x + s.y * s.y + s.z * s.z) - 1);
+  shaking = fmaxf(shaking * .8f, constrain((jolt - .15f) / 1.5f, 0.0f, 1.0f));
+  s.shaking = shaking < .02f ? 0 : shaking;
+  {
+    const float up = s.y * (upright ? upright : 1);
+    bot_side now = side;
+    if (up > .75f) now = BOT_UPRIGHT;
+    else if (up < -.75f) now = BOT_UPSIDE_DOWN;
+    else if (s.z > .75f) now = BOT_ON_ITS_BACK;
+    else if (s.z < -.75f) now = BOT_ON_ITS_FACE;
+    else if (s.x > .75f) now = BOT_ON_ITS_RIGHT;
+    else if (s.x < -.75f) now = BOT_ON_ITS_LEFT;
+    if (now != sideNext) sideNext = now, sideAt = millis();
+    if (sideNext != side && millis() - sideAt > 400) {
+      Behaviors::side(sideNext, side);
+      side = sideNext;
+    }
+    s.side = side;
+  }
+  for (int i = 0; i < 3; i++) s.zones[i] = Body::zone(i);
+  s.near = Near::near();
+  s.lux = Near::lux();
   s.light = seeing ? Camera::light() : 0;
   s.battery = Battery::level();
   s.charging = Battery::charging();
+  s.volts = Battery::volts();
+  s.amps = Battery::amps();
+  static float wasRight = 0, wasUp = 0;
+  s.headRight = head.yaw();
+  s.headUp = head.pitch();
+  s.headMoving = Behaviors::headOnItsWay() || fabsf(s.headRight - wasRight) > .4f || fabsf(s.headUp - wasUp) > .4f;
+  wasRight = s.headRight, wasUp = s.headUp;
+  s.neckC = max(servoHot[0], servoHot[1]);
+  s.neckLoad = constrain(max(servoLoad[0], servoLoad[1]) / 10, 0, 100);
+  s.eyes = eyeRgb();
   static int hour = -1, minute = 0;
   static uint32_t clockAt = 0;
-  if (!clockAt || millis() - clockAt > 5000) {
+  if (!clockAt || millis() - clockAt > 1000) {
     clockAt = millis() | 1;
     auto dt = M5.Rtc.getDateTime();
+    int wasHour = hour, wasMinute = minute;
     hour = dt.date.year >= 2024 ? dt.time.hours : -1;
     minute = dt.time.minutes;
+    if (hour >= 0 && wasHour >= 0 && (hour != wasHour || minute != wasMinute)) Behaviors::minute(hour, minute);
   }
   s.hour = hour;
   s.minute = minute;
@@ -1974,7 +2156,7 @@ void loop() {
   // Talking, or showing it something: its face has the screen, not the player.
   bool faceFirst = mood.state() == State::Listening || mood.state() == State::Speaking || Voice::speaking() ||
                    mood.asking().length() || face.showingArt() || Remote::showing() || Enrol::active() ||
-                   Ota::active();
+                   Ota::active() || Behaviors::wholeScreen();
   bool talk = false;
   Player::tick(Voice::musicStartedMs());
   if (Menu::active() || FacePick::active()) {
@@ -1997,6 +2179,7 @@ void loop() {
     Enrol::stopping();
     touchLatched = false;
   } else if (touch.wasHold() && !Voice::ringing()) {
+    Behaviors::touch(touch);
     face.hideArt();
     artUntil = 0;
     Menu::open();
@@ -2011,6 +2194,9 @@ void loop() {
     artUntil = 0;
   } else if (touch.wasClicked() && mood.asking().length() && face.answerAt(touch.x, touch.y)) {
     answer(face.answerAt(touch.x, touch.y), t);
+    touchLatched = false;
+  } else if (Behaviors::touch(touch)) {
+    // A behavior has the screen: its finger, not a pat (held, it opens the menu as ever).
     touchLatched = false;
   } else if (touch.wasClicked() && Player::away() && !faceFirst) {
     Player::show();  // its player was put away: a tap brings it back (talk is on it)
@@ -2180,7 +2366,7 @@ void loop() {
   }
   // Stopped to talk to you: the song carries on once the talk is over.
   if (Voice::musicHeld() && !mood.voice() && !waitingReply && !Voice::speaking() && !listenAt &&
-      mood.state() != State::Listening && !Voice::ringing())
+      mood.state() != State::Listening && !Voice::ringing() && !Voice::soundOn())
     Voice::musicRelease();
   if (listenAt && millis() >= listenAt) {
     listenAt = 0;
@@ -2234,7 +2420,7 @@ void loop() {
   if (millis() - lastFrame >= 33) {
     float dt = (millis() - lastFrame) / 1000.0f;
     lastFrame = millis();
-    face.setWatched(Viewer::watching());
+    face.setWatched(Viewer::watching() || Camera::looked());
     // Timers: one due rings, with a card saying which; the soonest left counts down on its face.
     {
       int soonest = -1;
@@ -2276,6 +2462,10 @@ void loop() {
     }
     Pose p = mood.tick(t);
     if (p.state == State::Listening) p.level = Voice::hearing();
+    busyChats = p.busy;
+    bool exact = false;  // a behavior moves its head by its own path: right there, not eased again
+    Behaviors::pose(p, t, dt, exact);
+    face.yesNo(mood.asking().startsWith("b:"));
     bodyLights(p, t);
     if (Menu::active() && (mood.state() == State::Listening || mood.state() == State::Speaking)) Menu::close();
     if (FacePick::active() && (mood.state() == State::Listening || mood.state() == State::Speaking)) FacePick::close();
@@ -2387,7 +2577,8 @@ void loop() {
         Ring::draw(face.canvas(), face.eyeColour(), t);
         face.present();
       } else if (Player::showing(mood.state() == State::Listening || mood.state() == State::Speaking ||
-                                 Voice::speaking() || mood.asking().length() || face.showingArt())) {
+                                 Voice::speaking() || mood.asking().length() || face.showingArt() ||
+                                 Behaviors::wholeScreen())) {
         // Music playing on it: its player, instead of its face, until it is put away or talks.
         Camera::previewOn(false);
         Player::draw(face.canvas(), face.eyeColour());
@@ -2404,10 +2595,10 @@ void loop() {
     if (Voice::ringing() || mood.state() == State::Listening || mood.state() == State::Speaking) screenOff = false;
     bool wantDark = screenOff || (!Menu::active() && p.state == State::Sleep && sleptAt >= 0 && screenOffAfter >= 0 &&
                                   t - sleptAt >= screenOffAfter);
-    if (wantDark != dark) {
-      dark = wantDark;
-      M5.Display.setBrightness(dark ? 0 : 120);
-    }
+    static int bright = 120;
+    int wantBright = wantDark ? 0 : askedBright >= 0 ? max(4, askedBright * 255 / 100) : 120;
+    dark = wantDark;
+    if (wantBright != bright) M5.Display.setBrightness(bright = wantBright);
     // Dark long enough (its setting): deep sleep, until its screen is touched.
     static float darkAt = -1;
     if (!dark) darkAt = -1;
@@ -2421,10 +2612,10 @@ void loop() {
       if (sleptAt < 0) sleptAt = t;
       if (t - sleptAt > 2) {
         if (!head.relaxed()) head.relax();
-      } else head.aim(p.yaw, p.pitch, dt);
+      } else head.aim(p.yaw, p.pitch, dt, exact);
     } else {
       sleptAt = -1;
-      head.aim(p.yaw, p.pitch, dt);
+      head.aim(p.yaw, p.pitch, dt, exact);
     }
   }
   sleptBeforeReset = mood.state() == State::Sleep;

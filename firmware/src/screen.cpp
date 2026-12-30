@@ -8,6 +8,8 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 
 constexpr uint16_t GREY = rgb(0x14, 0x14, 0x13);
 constexpr int SUB = 4;  // rows looked at in each pixel, for a soft curve
 
+void (*lastTouch_)(M5Canvas&) = nullptr;
+bool left_ = false;
 volatile int radius_ = 0;
 volatile bool black_ = false;
 // For the corner now set: how much of each pixel of one corner (RADIUS x RADIUS, top left) is
@@ -72,7 +74,13 @@ int corners() { return radius_; }
 bool black() { return black_; }
 uint16_t bg() { return black_ ? 0 : GREY; }
 
+void lastTouch(void (*with)(M5Canvas& canvas)) { lastTouch_ = with; }
+
+void leave(bool on) { left_ = on; }
+
 void present(M5Canvas& c) {
+  if (left_) return;
+  if (lastTouch_) lastTouch_(c);
   int r = radius_;
   int w = c.width(), h = c.height();
   r = min(r, min(w, h) / 2);

@@ -17,10 +17,19 @@ Touch touch();
 bool touching();
 
 // --- Lights ------------------------------------------------------------------------------
-enum class Glow { Off, Solid, Breathe, Spin, Flash, Rainbow, Sweep, Progress };
+enum class Glow { Off, Solid, Breathe, Spin, Flash, Rainbow, Sweep, Progress, Each };
 // What its lights show, until set otherwise (or for SECONDS, then back to the mood's own).
 // SPEED: how fast it moves, 1 as usual, .25 a quarter as fast, up to 4 times as fast.
 void show(Glow glow, uint32_t rgb, float seconds = 0, float speed = 1);
+// Each light its own colour (0xRRGGBB), as show(): 0 to 5 the left row front to back, 6 to 11 the right back to front.
+void showEach(const uint32_t colours[12], float seconds = 0);
+// What they show now, before the brightness; how firmly each place on its head is touched (0 front, 1 middle, 2 back).
+void showing(uint32_t out[12]);
+int zone(int which);
+// Left alone (a behavior has it): the lights, the touch panel.
+void leaveLights(bool on);
+void leaveTouch(bool on);
+bool sendRaw(const uint16_t rgb565[12]);
 // The mood's own lights, beneath whatever show() has set: changed every frame by the caller.
 void mood(Glow glow, uint32_t rgb);
 // How full a Progress glow is, 0..1: both rows fill from the front to the back, the last one lit fading.

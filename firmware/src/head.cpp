@@ -125,7 +125,7 @@ void Head::powerOff() {
 }
 
 void Head::hold() {
-  if (relaxed_ || resting_) return;
+  if (relaxed_ || resting_ || left_alone_) return;
   powerOn();  // still on, or found now if the chip didn't answer at the start
   writeByte(SERVO_YAW, TORQUE, 1);
   writeByte(SERVO_PITCH, TORQUE, 1);
@@ -167,16 +167,58 @@ void Head::raw(int yawSteps, int pitchSteps) {
   rawUntil_ = millis() + 15000;
 }
 
-void Head::aim(float yaw, float pitch, float dt) {
+void Head::within(float left, float right, float down, float up) {
+  left_ = fminf(left, right), right_ = fmaxf(left, right);
+  down_ = fminf(down, up), up_ = fmaxf(down, up);
+}
+
+bool Head::movedByHand(float& yaw, float& pitch) {
+  if (!hand_) return false;
+  hand_ = false;
+  yaw = handYaw_, pitch = handPitch_;
+  return true;
+}
+
+void Head::leave(bool on) {
+  left_alone_ = on;
+  if (!on) {
+    // Back with the robot: from where they were left.
+    relaxed_ = false;
+    resting_ = true;
+    restYaw_ = restPitch_ = -1;
+  }
+}
+
+void Head::writeServo(uint8_t id, uint8_t addr, const uint8_t* data, uint8_t n) {
+  uint8_t p[17] = {addr};
+  n = min<uint8_t>(n, 16);
+  memcpy(p + 1, data, n);
+  send(id, WRITE, p, n + 1);
+}
+
+void Head::go(uint8_t id, int steps, uint16_t ms, uint16_t speed) {
+  steps = constrain(steps, 0, 1023);
+  uint8_t p[] = {GOAL, uint8_t(steps >> 8), uint8_t(steps), uint8_t(ms >> 8), uint8_t(ms), uint8_t(speed >> 8), uint8_t(speed)};
+  send(id, WRITE, p, sizeof p);
+}
+
+bool Head::power(bool on) {
+  if (on) return powerOn();
+  return powerChip_ && M5.In_I2C.bitOff(powerChip_, PIN_OUT, VM_EN, CHIP_HZ);
+}
+
+void Head::aim(float yaw, float pitch, float dt, bool exact) {
+  if (left_alone_) return;
   if (rawUntil_ && millis() < rawUntil_) return;  // being calibrated: stays where it was put
   rawUntil_ = 0;
   // As far as the servo goes from where straight ahead is, a little short of its ends.
   float left = fminf(YAW_LIMIT, (yawCenter_ - 8) / STEPS_PER_DEGREE);
   float right = fminf(YAW_LIMIT, (1015 - yawCenter_) / STEPS_PER_DEGREE);
   yaw = constrain(yaw, -left, right);
-  pitch = constrain(pitch, -PITCH_DOWN, upDeg_);
+  yaw = constrain(yaw, left_, right_);
+  pitch = constrain(constrain(pitch, down_, up_), -PITCH_DOWN, upDeg_);
   // Eased: a quarter of the way there each frame at 30 fps, whatever the frame rate.
-  float k = 1 - powf(0.75f, dt * 30);
+  float k = exact ? 1 : 1 - powf(0.75f, dt * 30 * speed_);
   yaw_ += (yaw - yaw_) * k;
   pitch_ += (pitch - pitch_) * k;
   int ys = yawCenter_ + int(yaw_ * STEPS_PER_DEGREE);
@@ -200,7 +242,10 @@ void Head::aim(float yaw, float pitch, float dt) {
         int y = position(SERVO_YAW), p = position(SERVO_PITCH);
         if (y >= 0 && p >= 0) {
           if (settledYaw_ < 0) settledYaw_ = y, settledPitch_ = p;  // as it settled once let go
-          else if (abs(y - settledYaw_) > REST_MOVED_STEPS || abs(p - settledPitch_) > REST_MOVED_STEPS) wake();
+          else if (abs(y - settledYaw_) > REST_MOVED_STEPS || abs(p - settledPitch_) > REST_MOVED_STEPS) {
+            hand_ = true, handYaw_ = yawOf(y), handPitch_ = pitchOf(p);
+            wake();
+          }
         }
       }
       if (resting_) return;
@@ -257,6 +302,7 @@ void Head::wake() {
 }
 
 void Head::relax() {
+  if (left_alone_) return;
   writeByte(SERVO_YAW, TORQUE, 0);
   writeByte(SERVO_PITCH, TORQUE, 0);
   lastYaw_ = lastPitch_ = -1;

@@ -109,16 +109,25 @@ round, find your face, and learn which way each of them faces. Then ask Flash "w
   say it aloud, since anyone in the room could ask one. The plan is seen by the owner and admins. The last place of
   each person is kept for 15 minutes, on this computer alone. A small pin on each robot's face shows it is on.
 
-## Teach it a new behavior, in C
+## Teach it new behaviors, in C or C++
 
-What the robot does by itself can be added to with a C file: how it answers a stroke, someone it knows coming into
-view, a time of day, its wake word. On the **Flash Bot** page, under **Behaviors**, press **New behavior**, write it,
-**Save** (it is compiled there and then, and mistakes show with their line), and **Put them on the robot**. Or write it
-in your own editor: every `.c` file in `~/.flash/bot-behaviors` is built in. You can also ask Flash to write one.
+What the robot does by itself can be anything you write: a game on its screen, a face of its own, lights that move to
+music, a clock, a pet that gets hungry, two robots that ring each other. A behavior is a `.c` or `.cpp` file in
+`~/.flash/bot-behaviors`, written in your own editor, with about 300 functions to use: drawing, faces, each light, its
+head's path, a synthesizer, touch, tilt, nearness, camera, microphone, settings on the page, files, the web, NFC,
+infrared, Bluetooth, and, asked for by name, the hardware itself.
+
+On the **Flash Bot** page, under **Behaviors**, press **New behavior** and start from one of the
+[examples](examples/behaviors). It opens in your editor; each save is checked by itself, and mistakes show on the page
+with their line. **Put them on the robot** builds them in. You can also ask Flash to write one.
 
 ```c
 // Greets Sam by name, and glows green at noon.
 #include "flashbot.h"
+
+static void noon(void) { bot_lights(BOT_BREATHE, 0x40c060, 60); }
+
+void on_start(void) { bot_daily(12, 0, noon); }
 
 void on_person(const char *name, int here) {
   if (here && strcmp(name, "Sam") == 0) {
@@ -126,19 +135,9 @@ void on_person(const char *name, int here) {
     bot_say("Hello Sam!");
   }
 }
-
-void on_tick(float seconds) {
-  static int done = 0;
-  int hour, minute;
-  if (!bot_clock(&hour, &minute)) return;
-  if (hour == 12 && minute == 0 && !done) bot_lights(BOT_BREATHE, 0x40c060, 60);
-  done = hour == 12 && minute == 0;
-}
 ```
 
-[flashbot.h](firmware/include/flashbot.h) has everything one can use. Each runs beside the rest of the robot, eight at
-once at most. One that doesn't compile is left out of the update; one that crashes the robot, or runs five seconds
-without `bot_wait()`, is turned off by itself and says so on the page, and the others carry on.
+[How to write one](docs/behaviors/README.md), and [everything one can use](docs/behaviors/reference.md).
 
 ## Hardware notes
 
@@ -168,7 +167,7 @@ Bot page.
 
 `npm test` runs the behaviour tests (Node 18 or later).
 
-`tests/python/test_behaviors.py` also runs the robot's own runner for behaviors in C on this computer (Linux, with
+`tests/python/test_behaviors.py` also runs the robot's own runner for behaviors on this computer (Linux, with
 gcc), against small stand-ins for the robot's system in `tests/firmware`.
 
 `python -m pytest tests/python` runs the face finder's tests: finding faces in light and dark, who it knows and

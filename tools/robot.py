@@ -847,14 +847,15 @@ def main() -> None:
         elif action in ("behaviors", "write_behavior", "run_behavior"):
             import behaviors
 
-            name = str(args.get("behavior") or args.get("name") or "").strip().removesuffix(".c")
+            name = str(args.get("behavior") or args.get("name") or "").strip()
             if action == "behaviors":
-                said = behaviors.described()
+                said = behaviors.described(name)
             elif action == "write_behavior":
                 said = behaviors.written(name, str(args.get("code") or ""))
             elif behaviors.path_of(name) is None:
                 said = f"Error: there's no behavior called {name!r}."
             else:
+                name = behaviors.path_of(name).stem
                 signal("behavior-run", id=name, words=str(args.get("text") or "")[:500])
                 said = (f"Told {where.get('device', 'the robot')} to run {name}. Nothing happens if that behavior isn't "
                         "on it yet, is off, or has no on_run: the Flash Bot page says which.")

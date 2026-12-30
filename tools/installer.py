@@ -287,7 +287,7 @@ def without() -> str:
 
     if not left_out:
         return ""
-    names = sorted({line.split(".c:", 1)[0] for line in left_out})
+    names = sorted({re.split(r"\.c(?:pp)?:", line, maxsplit=1)[0] for line in left_out})
     return f" Left out {', '.join(names)}: see Behaviors on the page, or what it said below."
 
 
